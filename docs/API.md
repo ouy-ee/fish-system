@@ -188,13 +188,19 @@
     "habitat": "近岸",
     "maxLengthCm": 80.0,
     "sourceRef": "https://example.com",
-    "description": "鱼类描述",
-    "imagePath": "images/F0001.jpg"
+    "description": "鱼类描述"
+    
   }
 }
 ~~~
 
 找不到资料时返回 404。
+/*
+*图片路径约定：
+* Fish 模型不包含 imagePath 字段
+* 客户端按 id 拼接图片路径：images/{id}.jpg，例如 F0001 -> images/F0001.jpg
+* 如果图片不存在，客户端显示提示或占位图，不影响其他字段显示
+*/
 
 ## 9. ADD，新增鱼类
 
@@ -319,7 +325,46 @@ scope 取值：
 
 导出当前结果不能覆盖正在编辑的主数据文件。
 
-## 14. CHAT，聊天消息
+## 14. REFRESH，刷新服务器数据
+
+客户端请求：
+
+~~~json
+{
+  "type": "REFRESH",
+  "data": {}
+}
+~~~
+
+服务器成功响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "刷新成功",
+  "data": [
+    {
+      "id": "F0001",
+      "nameCn": "大黄鱼",
+      "scientificName": "Larimichthys crocea",
+      "family": "石首鱼科",
+      "habitat": "近岸",
+      "maxLengthCm": 80.0,
+      "sourceRef": "https://example.com",
+      "description": "鱼类描述"
+    }
+  ]
+}
+~~~
+
+说明：
+- REFRESH 用于重新获取服务器当前完整最新数据
+- 返回结构与 QUERY 相同
+- 无数据时返回空数组
+
+
+
+## 15. CHAT，聊天消息
 
 客户端请求：
 
@@ -348,7 +393,7 @@ scope 取值：
 }
 ~~~
 
-## 15. ANNOTATION，鱼类批注
+## 16. ANNOTATION，鱼类批注
 
 客户端请求：
 
@@ -366,7 +411,7 @@ scope 取值：
 
 批注按鱼类 id 保存，客户端查看详情时可以加载对应批注。
 
-## 16. 接口变更要求
+## 17. 接口变更要求
 
 - 新增接口前必须通知前后端成员
 - 修改字段名时必须同步修改 common 和客户端、服务器

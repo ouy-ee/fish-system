@@ -9,6 +9,7 @@ public enum MessageType {
     DELETE,
     SAVE,
     EXPORT,
+    REFRESH,
     CHAT,
     ANNOTATION
 }
