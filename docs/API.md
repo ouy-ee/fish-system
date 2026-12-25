@@ -1,0 +1,376 @@
+# 客户端与服务器通信协议
+
+## 1. 协议概述
+
+客户端和服务器通过 Java Socket 通信，传输内容使用 UTF-8 编码的 JSON。
+
+统一约定：
+
+- 默认服务器端口：8888
+- 每条消息使用一行 JSON 表示
+- 客户端发送请求，服务器返回响应
+- 所有请求包含 type 和 data
+- 所有响应包含 code、message 和 data
+- 服务器是鱼类数据的唯一管理者
+- 客户端不得直接读写 fish_real.txt
+
+## 2. 通用请求格式
+
+~~~json
+{
+  "type": "消息类型",
+  "data": {}
+}
+~~~
+
+字段说明：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| type | String | 是 | MessageType 中定义的消息类型 |
+| data | Object | 否 | 当前请求的数据，没有参数时可以为空对象 |
+
+## 3. 通用响应格式
+
+~~~json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": {}
+}
+~~~
+
+字段说明：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| code | int | 状态码 |
+| message | String | 面向用户的提示信息 |
+| data | Object 或 Array | 返回数据，失败时可以为空 |
+
+## 4. 状态码
+
+| 状态码 | 含义 | 使用场景 |
+|---|---|---|
+| 200 | 成功 | 请求处理成功 |
+| 400 | 参数错误 | 缺少参数、字段格式错误 |
+| 401 | 未登录或身份失效 | 启用登录功能后使用 |
+| 403 | 无权限 | 当前角色不能执行该操作 |
+| 404 | 数据不存在 | 查询的鱼类编号不存在 |
+| 409 | 数据冲突 | 鱼类编号重复或并发修改冲突 |
+| 500 | 服务器错误 | 文件读写或服务器内部异常 |
+
+## 5. 消息类型总表
+
+| 消息类型 | 方向 | 功能 |
+|---|---|---|
+| CONNECT | 客户端 → 服务器 | 建立连接并进行初始握手 |
+| QUERY | 客户端 → 服务器 | 组合查询鱼类资料 |
+| GET_DETAIL | 客户端 → 服务器 | 获取单条鱼类详情 |
+| ADD | 客户端 → 服务器 | 新增鱼类资料 |
+| UPDATE | 客户端 → 服务器 | 修改鱼类资料 |
+| DELETE | 客户端 → 服务器 | 删除鱼类资料 |
+| SAVE | 客户端 → 服务器 | 保存服务器当前数据 |
+| EXPORT | 客户端 → 服务器 | 导出数据 |
+| REFRESH | 客户端 → 服务器 | 重新获取服务器数据 |
+| CHAT | 双向 | 发送和接收聊天消息 |
+| ANNOTATION | 客户端 → 服务器 | 新增或查询鱼类批注 |
+
+## 6. CONNECT，建立连接
+
+客户端请求：
+
+~~~json
+{
+  "type": "CONNECT",
+  "data": {
+    "nickname": "学生A"
+  }
+}
+~~~
+
+服务器成功响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "连接成功",
+  "data": {
+    "serverName": "Fish Information Server",
+    "serverVersion": "1.0",
+    "clientId": "C001"
+  }
+}
+~~~
+
+连接失败时：
+
+~~~json
+{
+  "code": 400,
+  "message": "昵称不能为空",
+  "data": null
+}
+~~~
+
+## 7. QUERY，查询鱼类
+
+查询条件可以组合使用。空字符串表示不使用该条件。
+
+客户端请求：
+
+~~~json
+{
+  "type": "QUERY",
+  "data": {
+    "keyword": "鲷",
+    "family": "",
+    "habitat": "礁区",
+    "sortField": "maxLengthCm",
+    "sortOrder": "ASC"
+  }
+}
+~~~
+
+服务器响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "查询成功",
+  "data": [
+    {
+      "id": "F0002",
+      "nameCn": "真鲷",
+      "scientificName": "Pagrus major",
+      "family": "鲷科",
+      "habitat": "礁区",
+      "maxLengthCm": 100.0,
+      "sourceRef": "https://example.com",
+      "description": "鱼类描述"
+    }
+  ]
+}
+~~~
+
+查询规则：
+
+- keyword 可以匹配中文名、学名和描述
+- family 和 habitat 支持精确匹配
+- 多个条件同时存在时使用 AND
+- 空的 maxLengthCm 排在有数值的记录之后
+- 没有查询结果时返回空数组，不作为服务器错误
+
+## 8. GET_DETAIL，查看详情
+
+客户端请求：
+
+~~~json
+{
+  "type": "GET_DETAIL",
+  "data": {
+    "id": "F0001"
+  }
+}
+~~~
+
+服务器成功响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "获取详情成功",
+  "data": {
+    "id": "F0001",
+    "nameCn": "大黄鱼",
+    "scientificName": "Larimichthys crocea",
+    "family": "石首鱼科",
+    "habitat": "近岸",
+    "maxLengthCm": 80.0,
+    "sourceRef": "https://example.com",
+    "description": "鱼类描述",
+    "imagePath": "images/F0001.jpg"
+  }
+}
+~~~
+
+找不到资料时返回 404。
+
+## 9. ADD，新增鱼类
+
+客户端请求：
+
+~~~json
+{
+  "type": "ADD",
+  "data": {
+    "fish": {
+      "id": "F0011",
+      "nameCn": "示例鱼",
+      "scientificName": "Example fish",
+      "family": "示例科",
+      "habitat": "近岸",
+      "maxLengthCm": 20.0,
+      "sourceRef": "https://example.com",
+      "description": "示例描述"
+    }
+  }
+}
+~~~
+
+处理规则：
+
+- id 不能为空
+- id 不能与已有资料重复
+- 服务器必须再次校验字段
+- 新增成功后服务器返回新资料
+- 服务器可以通知其他客户端刷新
+
+## 10. UPDATE，修改鱼类
+
+客户端请求：
+
+~~~json
+{
+  "type": "UPDATE",
+  "data": {
+    "fish": {
+      "id": "F0011",
+      "nameCn": "修改后的名称",
+      "scientificName": "Example fish",
+      "family": "示例科",
+      "habitat": "礁区",
+      "maxLengthCm": 25.0,
+      "sourceRef": "https://example.com",
+      "description": "修改后的描述"
+    }
+  }
+}
+~~~
+
+处理规则：
+
+- id 必须存在
+- id 不允许被修改
+- 修改成功后记录操作人和时间
+- 修改失败时不能破坏原数据
+
+## 11. DELETE，删除鱼类
+
+客户端请求：
+
+~~~json
+{
+  "type": "DELETE",
+  "data": {
+    "id": "F0011"
+  }
+}
+~~~
+
+处理规则：
+
+- 客户端删除前必须二次确认
+- 服务器删除前检查资料是否存在
+- 删除成功后通知其他客户端刷新
+- 删除失败时返回明确错误信息
+
+## 12. SAVE，保存数据
+
+客户端请求：
+
+~~~json
+{
+  "type": "SAVE",
+  "data": {
+    "fileName": "fish_real.txt"
+  }
+}
+~~~
+
+处理规则：
+
+- 服务器保存当前完整工作数据
+- 文件写入成功后才返回成功
+- 保存失败时保留内存数据
+- 保存失败时客户端不能清除未保存标记
+
+## 13. EXPORT，导出数据
+
+客户端请求：
+
+~~~json
+{
+  "type": "EXPORT",
+  "data": {
+    "scope": "CURRENT_RESULT",
+    "fileName": "fish_export.txt",
+    "fishList": []
+  }
+}
+~~~
+
+scope 取值：
+
+| 值 | 含义 |
+|---|---|
+| CURRENT_RESULT | 当前查询结果 |
+| ALL_DATA | 服务器全部资料 |
+
+导出当前结果不能覆盖正在编辑的主数据文件。
+
+## 14. CHAT，聊天消息
+
+客户端请求：
+
+~~~json
+{
+  "type": "CHAT",
+  "data": {
+    "nickname": "学生A",
+    "message": "我已经修改了大黄鱼资料",
+    "sendTime": "2026-12-25 20:00:00"
+  }
+}
+~~~
+
+服务器将消息广播给其他在线客户端：
+
+~~~json
+{
+  "code": 200,
+  "message": "收到聊天消息",
+  "data": {
+    "nickname": "学生A",
+    "message": "我已经修改了大黄鱼资料",
+    "sendTime": "2026-12-25 20:00:00"
+  }
+}
+~~~
+
+## 15. ANNOTATION，鱼类批注
+
+客户端请求：
+
+~~~json
+{
+  "type": "ANNOTATION",
+  "data": {
+    "fishId": "F0001",
+    "nickname": "学生A",
+    "content": "需要进一步核对体长来源",
+    "createdAt": "2026-12-25 20:00:00"
+  }
+}
+~~~
+
+批注按鱼类 id 保存，客户端查看详情时可以加载对应批注。
+
+## 16. 接口变更要求
+
+- 新增接口前必须通知前后端成员
+- 修改字段名时必须同步修改 common 和客户端、服务器
+- 删除接口前必须确认没有代码继续使用
+- 每个接口必须补充至少一个成功测试和一个失败测试
+- 接口变更后更新本文件和测试记录
+
