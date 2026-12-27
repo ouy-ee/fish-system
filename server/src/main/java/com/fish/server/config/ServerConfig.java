@@ -11,4 +11,8 @@ public class ServerConfig {
 
     /** 参数错误状态码，例如昵称为空 */
     public static final int BAD_REQUEST = 400;
+    /** 资料不存在状态码，例如修改或删除不存在的鱼类 id */
+    public static final int NOT_FOUND = 404;
+    /** 数据冲突状态码，例如新增时鱼类 id 重复 */
+    public static final int CONFLICT = 409;
 }

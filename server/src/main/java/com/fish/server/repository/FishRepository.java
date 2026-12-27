@@ -12,7 +12,7 @@ import java.util.List;
 public interface FishRepository {
 
     /**
-     * 返回当前已加载的全部鱼类资料。
+     * 返回当前已加载的全部鱼类资料（副本，调用方修改不影响内部数据）。
      */
     List<Fish> findAll();
 
@@ -23,4 +23,29 @@ public interface FishRepository {
      * @throws IOException 数据源读取或解析失败
      */
     void load() throws IOException;
+
+    /**
+     * 判断 id 是否存在。
+     */
+    boolean existsById(String id);
+
+    /**
+     * 新增一条鱼类资料到当前工作数据。
+     * 调用方必须在同一临界区内先确认 id 不重复。
+     */
+    void add(Fish fish);
+
+    /**
+     * 按 id 替换一条已有资料。id 只用于定位，不会被修改。
+     *
+     * @return true 表示替换成功，false 表示 id 不存在
+     */
+    boolean update(Fish fish);
+
+    /**
+     * 按 id 删除一条资料。
+     *
+     * @return true 表示删除成功，false 表示 id 不存在
+     */
+    boolean deleteById(String id);
 }

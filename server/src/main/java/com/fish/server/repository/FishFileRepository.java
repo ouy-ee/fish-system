@@ -23,8 +23,8 @@ public class FishFileRepository implements FishRepository {
 
     private final Path filePath;
 
-    /** 当前已加载的鱼类资料，load 成功后整体替换 */
-    private volatile List<Fish> fishes = List.of();
+    /** 当前已加载的鱼类资料，load 成功后整体替换；所有访问方法加锁保证线程安全 */
+    private List<Fish> fishes = new ArrayList<>();
 
     public FishFileRepository() {
         this(Paths.get(ServerConfig.DATA_FILE));
@@ -35,12 +35,12 @@ public class FishFileRepository implements FishRepository {
     }
 
     @Override
-    public List<Fish> findAll() {
-        return fishes;
+    public synchronized List<Fish> findAll() {
+        return new ArrayList<>(fishes);
     }
 
     @Override
-    public void load() throws IOException {
+    public synchronized void load() throws IOException {
         List<Fish> loaded = new ArrayList<>();
 
         try (BufferedReader reader = Files.newBufferedReader(filePath, StandardCharsets.UTF_8)) {
@@ -69,7 +69,52 @@ public class FishFileRepository implements FishRepository {
         }
 
         // 数据全部读取成功后，才能替换当前资料
-        fishes = List.copyOf(loaded);
+        fishes = loaded;
+    }
+
+    @Override
+    public synchronized boolean existsById(String id) {
+        return findIndex(id) >= 0;
+    }
+
+    @Override
+    public synchronized void add(Fish fish) {
+        fishes.add(fish);
+    }
+
+    @Override
+    public synchronized boolean update(Fish fish) {
+        int index = findIndex(fish.getId());
+        if (index < 0) {
+            return false;
+        }
+        fishes.set(index, fish);
+        return true;
+    }
+
+    @Override
+    public synchronized boolean deleteById(String id) {
+        int index = findIndex(id);
+        if (index < 0) {
+            return false;
+        }
+        fishes.remove(index);
+        return true;
+    }
+
+    /**
+     * 按 id 查找资料在列表中的位置，不存在返回 -1。
+     */
+    private int findIndex(String id) {
+        if (id == null) {
+            return -1;
+        }
+        for (int i = 0; i < fishes.size(); i++) {
+            if (id.equals(fishes.get(i).getId())) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /**

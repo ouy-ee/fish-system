@@ -91,13 +91,22 @@ public class ClientHandler implements Runnable {
                     continue;
                 }
 
-                switch (request.getType()) {
-                    case CONNECT -> handleConnect(request, writer, address);
-                    case QUERY -> handleQuery(request, writer, address);
-                    default -> {
-                        ServerLogger.warn("收到不支持的消息类型 address=" + address + " type=" + request.getType());
-                        send(writer, new Response<>(ServerConfig.BAD_REQUEST, "当前阶段仅支持 CONNECT 和 QUERY", null));
+                try {
+                    switch (request.getType()) {
+                        case CONNECT -> handleConnect(request, writer, address);
+                        case QUERY -> handleQuery(request, writer, address);
+                        case ADD -> handleAdd(request, writer, address);
+                        case UPDATE -> handleUpdate(request, writer, address);
+                        case DELETE -> handleDelete(request, writer, address);
+                        default -> {
+                            ServerLogger.warn("收到不支持的消息类型 address=" + address + " type=" + request.getType());
+                            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "当前阶段仅支持 CONNECT、QUERY、ADD、UPDATE 和 DELETE", null));
+                        }
                     }
+                } catch (Exception e) {
+                    // 单个请求出错不能导致服务器崩溃：记录日志、返回 500、继续服务
+                    ServerLogger.error("处理请求异常 address=" + address + " type=" + request.getType(), e);
+                    send(writer, new Response<>(SystemConstants.ERROR, "服务器内部错误", null));
                 }
             }
 
@@ -171,6 +180,55 @@ public class ClientHandler implements Runnable {
             ServerLogger.info("查询成功 address=" + address + " 返回 " + result.size() + " 条");
             send(writer, new Response<>(SystemConstants.SUCCESS, "查询成功", result));
         }
+    }
+
+    /**
+     * 处理 ADD 新增：解析 data.fish -> 调用 addFish -> 返回统一响应。
+     */
+    private void handleAdd(Request request, PrintWriter writer, String address) {
+        Fish fish;
+        try {
+            fish = parseFish(request.getData());
+        } catch (Exception e) {
+            ServerLogger.warn("新增请求鱼类资料解析失败 address=" + address + " 异常：" + e.getMessage());
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "鱼类资料格式错误", null));
+            return;
+        }
+        send(writer, fishService.addFish(fish, clientId));
+    }
+
+    /**
+     * 处理 UPDATE 修改：解析 data.fish -> 调用 updateFish -> 返回统一响应。
+     */
+    private void handleUpdate(Request request, PrintWriter writer, String address) {
+        Fish fish;
+        try {
+            fish = parseFish(request.getData());
+        } catch (Exception e) {
+            ServerLogger.warn("修改请求鱼类资料解析失败 address=" + address + " 异常：" + e.getMessage());
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "鱼类资料格式错误", null));
+            return;
+        }
+        send(writer, fishService.updateFish(fish, clientId));
+    }
+
+    /**
+     * 处理 DELETE 删除：解析 data.id -> 调用 deleteFish -> 返回统一响应。
+     */
+    private void handleDelete(Request request, PrintWriter writer, String address) {
+        String id = getString(request.getData(), "id");
+        send(writer, fishService.deleteFish(id, clientId));
+    }
+
+    /**
+     * 从请求 data 中解析 fish 字段。
+     * fish 缺失时返回 null；字段格式非法（例如体长不是数字）时抛出异常。
+     */
+    private Fish parseFish(Map<String, Object> data) {
+        if (data == null || data.get("fish") == null) {
+            return null;
+        }
+        return GSON.fromJson(GSON.toJson(data.get("fish")), Fish.class);
     }
 
     /**
