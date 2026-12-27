@@ -87,7 +87,6 @@ public class MainFrame extends JFrame {
         constraints.gridx = 1;
         constraints.gridwidth = 2;
         panel.add(new JLabel("127.0.0.1:8888"), constraints);
-
         return panel;
     }
 
