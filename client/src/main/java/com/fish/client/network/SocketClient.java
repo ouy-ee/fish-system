@@ -19,7 +19,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 负责客户端与服务端之间的 CONNECT 握手、QUERY 查询以及 ADD / UPDATE / DELETE 增删改。
+ * 负责客户端与服务端之间的 CONNECT 握手、QUERY 查询、ADD / UPDATE / DELETE 增删改
+ * 以及 OPEN / SAVE / SAVE_AS / BACKUP / RESTORE / EXPORT 文件操作。
  *
  * <p>网络 IO 由调用方放到后台线程执行；本类不触碰 Swing 组件。</p>
  */
@@ -147,6 +148,66 @@ public class SocketClient implements AutoCloseable {
             close();
             return MutationResult.failure(FailureType.SERVER_ERROR, "服务器返回数据格式错误");
         }
+    }
+
+    /**
+     * 在已建立的 CONNECT 连接上发送文件操作请求（OPEN / SAVE / SAVE_AS / BACKUP / RESTORE / EXPORT）
+     * 并读取响应中的 fileName 与 recordCount。
+     */
+    public synchronized FileResult sendFileOperation(MessageType type, Map<String, Object> data) {
+        if (!isConnected() || reader == null || writer == null) {
+            return FileResult.failure(FailureType.NOT_CONNECTED, "请先连接服务器");
+        }
+
+        Request request = new Request();
+        request.setType(type);
+        request.setData(data == null ? new LinkedHashMap<>() : new LinkedHashMap<>(data));
+
+        try {
+            writer.println(gson.toJson(request));
+            writer.flush();
+
+            String line = reader.readLine();
+            if (line == null || line.isBlank()) {
+                close();
+                return FileResult.failure(FailureType.CONNECTION_FAILED, "与服务器的连接已断开，请重新连接");
+            }
+            return parseFileResponse(line);
+        } catch (IOException e) {
+            close();
+            return FileResult.failure(FailureType.CONNECTION_FAILED, "文件操作失败，与服务器的连接已断开：" + safeMessage(e));
+        } catch (RuntimeException e) {
+            close();
+            return FileResult.failure(FailureType.SERVER_ERROR, "服务器返回数据格式错误");
+        }
+    }
+
+    private FileResult parseFileResponse(String line) {
+        JsonObject response = JsonParser.parseString(line).getAsJsonObject();
+        int code = response.has("code") && !response.get("code").isJsonNull()
+                ? response.get("code").getAsInt() : 500;
+        String message = response.has("message") && !response.get("message").isJsonNull()
+                ? response.get("message").getAsString() : "服务器未返回提示信息";
+
+        String fileName = null;
+        Integer recordCount = null;
+        JsonElement dataElement = response.get("data");
+        if (dataElement != null && dataElement.isJsonObject()) {
+            JsonObject data = dataElement.getAsJsonObject();
+            fileName = getString(data, "fileName", null);
+            if (data.has("recordCount") && !data.get("recordCount").isJsonNull()) {
+                try {
+                    recordCount = data.get("recordCount").getAsInt();
+                } catch (RuntimeException ignored) {
+                    recordCount = null;
+                }
+            }
+        }
+
+        if (code != 200) {
+            return FileResult.failure(FailureType.SERVER_ERROR, message, code);
+        }
+        return FileResult.success(message, fileName, recordCount, code);
     }
 
     private MutationResult parseMutationResponse(String line) {
@@ -293,6 +354,28 @@ public class SocketClient implements AutoCloseable {
 
         public static QueryResult failure(FailureType type, String message, int code) {
             return new QueryResult(false, message, Collections.emptyList(), code, type);
+        }
+    }
+
+    /** 文件操作响应结果，fileName 和 recordCount 由服务器返回（部分操作如 BACKUP 可能无 recordCount）。 */
+    public record FileResult(
+            boolean success,
+            String message,
+            String fileName,
+            Integer recordCount,
+            int code,
+            FailureType failureType) {
+
+        public static FileResult success(String message, String fileName, Integer recordCount, int code) {
+            return new FileResult(true, message, fileName, recordCount, code, null);
+        }
+
+        public static FileResult failure(FailureType type, String message) {
+            return failure(type, message, 500);
+        }
+
+        public static FileResult failure(FailureType type, String message, int code) {
+            return new FileResult(false, message, null, null, code, type);
         }
     }
 

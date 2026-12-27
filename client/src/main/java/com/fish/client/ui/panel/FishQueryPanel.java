@@ -12,16 +12,18 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * 鱼类组合查询与增删改面板：查询条件、查询/清空/新增/修改/删除按钮、结果数量、状态提示和结果表格。
+ * 鱼类组合查询面板：查询条件、查询/清空按钮，并组合 {@link FishListPanel} 展示结果列表与增删改。
  *
- * <p>查询与增删改都在后台线程执行，界面更新统一通过 SwingUtilities.invokeLater 回到 EDT；
- * 操作成功后重新执行 QUERY 刷新列表。</p>
+ * <p>查询在后台线程执行，界面更新统一通过 SwingUtilities.invokeLater 回到 EDT；
+ * 操作成功后更新列表面板，文件操作后可按当前条件重新 QUERY 刷新列表。</p>
+ *
+ * <p>结果表格、结果数量、状态提示和增删改按钮及逻辑已拆分到 {@link FishListPanel}；
+ * 本类保留原有的公开访问方法作为委托，以保持与主界面及既有联调代码兼容。</p>
  */
 public class FishQueryPanel extends JPanel {
 
     private final Supplier<SocketClient> socketClientSupplier;
-    private final FishTableModel tableModel = new FishTableModel();
-    private final JTable table = new JTable(tableModel);
+    private final FishListPanel listPanel;
 
     private final JTextField keywordField = new JTextField(14);
     private final JTextField familyField = new JTextField(10);
@@ -33,28 +35,23 @@ public class FishQueryPanel extends JPanel {
     private final JButton queryButton = new JButton("查询");
     private final JButton clearButton = new JButton("清空");
 
-    private final JButton addButton = new JButton("新增");
-    private final JButton updateButton = new JButton("修改");
-    private final JButton deleteButton = new JButton("删除");
-
-    private final JLabel resultCountLabel = new JLabel("查询结果：共 0 条");
-    private final JLabel statusLabel = new JLabel("请先连接服务器");
-
-    private boolean connected;
     private boolean busy;
 
     public FishQueryPanel(Supplier<SocketClient> socketClientSupplier) {
+        this(socketClientSupplier, () -> {});
+    }
+
+    public FishQueryPanel(Supplier<SocketClient> socketClientSupplier, Runnable onUnsavedChange) {
         this.socketClientSupplier = socketClientSupplier;
+        this.listPanel = new FishListPanel(
+                socketClientSupplier, this::readCondition, onUnsavedChange, this::setQueryButtonsEnabled);
         setLayout(new BorderLayout(12, 12));
         setBorder(BorderFactory.createEmptyBorder(14, 20, 16, 20));
         add(createConditionPanel(), BorderLayout.NORTH);
-        add(createResultPanel(), BorderLayout.CENTER);
+        add(listPanel, BorderLayout.CENTER);
 
         queryButton.addActionListener(event -> executeQuery());
         clearButton.addActionListener(event -> clear());
-        addButton.addActionListener(event -> addFish());
-        updateButton.addActionListener(event -> updateFish());
-        deleteButton.addActionListener(event -> deleteFish());
     }
 
     private JPanel createConditionPanel() {
@@ -117,43 +114,17 @@ public class FishQueryPanel extends JPanel {
         panel.add(field, c);
     }
 
-    private JPanel createResultPanel() {
-        JPanel panel = new JPanel(new BorderLayout(8, 8));
-        JPanel header = new JPanel(new BorderLayout());
-        resultCountLabel.setFont(resultCountLabel.getFont().deriveFont(Font.BOLD));
-
-        JPanel operationPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
-        operationPanel.add(addButton);
-        operationPanel.add(updateButton);
-        operationPanel.add(deleteButton);
-
-        header.add(resultCountLabel, BorderLayout.WEST);
-        header.add(operationPanel, BorderLayout.CENTER);
-        header.add(statusLabel, BorderLayout.EAST);
-        panel.add(header, BorderLayout.NORTH);
-
-        table.setRowHeight(26);
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setFillsViewportHeight(true);
-        table.setAutoCreateRowSorter(false);
-        table.getColumnModel().getColumn(0).setPreferredWidth(70);
-        table.getColumnModel().getColumn(1).setPreferredWidth(110);
-        table.getColumnModel().getColumn(2).setPreferredWidth(190);
-        table.getColumnModel().getColumn(3).setPreferredWidth(100);
-        table.getColumnModel().getColumn(4).setPreferredWidth(80);
-        table.getColumnModel().getColumn(5).setPreferredWidth(100);
-        panel.add(new JScrollPane(table), BorderLayout.CENTER);
-        return panel;
+    /** 连接状态变化时更新列表面板提示；各按钮保持可点击以便提示“请先连接服务器”。 */
+    public void setConnected(boolean connected) {
+        listPanel.setConnected(connected);
     }
 
-    /** 连接状态变化时更新提示；各按钮保持可点击以便提示“请先连接服务器”。 */
-    public void setConnected(boolean connected) {
-        this.connected = connected;
-        if (busy) {
-            return; // 请求进行中不覆盖当前状态
+    /** 按当前查询条件重新向服务器查询，用于文件操作后刷新列表。 */
+    public void refresh() {
+        SocketClient client = socketClientSupplier.get();
+        if (client != null && client.isConnected() && !busy) {
+            executeQuery();
         }
-        statusLabel.setText(connected ? "已连接，可以查询" : "请先连接服务器");
-        statusLabel.setForeground(null);
     }
 
     /** 清空查询条件和结果表格。 */
@@ -163,27 +134,27 @@ public class FishQueryPanel extends JPanel {
         habitatField.setText("");
         sortFieldCombo.setSelectedIndex(0);
         sortOrderCombo.setSelectedIndex(0);
-        tableModel.setFishList(null);
-        resultCountLabel.setText("查询结果：共 0 条");
-        statusLabel.setText(connected ? "已清空条件" : "请先连接服务器");
-        statusLabel.setForeground(null);
+        listPanel.clearData();
     }
 
-    /** 统一控制所有操作按钮的可用状态，防止请求进行中重复点击。 */
+    /** 统一控制查询区域按钮与列表面板按钮的可用状态，防止请求进行中重复点击。 */
     private void setBusy(boolean busy) {
         this.busy = busy;
-        queryButton.setEnabled(!busy);
-        clearButton.setEnabled(!busy);
-        addButton.setEnabled(!busy);
-        updateButton.setEnabled(!busy);
-        deleteButton.setEnabled(!busy);
+        setQueryButtonsEnabled(!busy);
+        listPanel.setExternalBusy(busy);
+    }
+
+    /** 由列表面板在增删改进行中回调，仅启用/禁用查询区域按钮，避免递归。 */
+    private void setQueryButtonsEnabled(boolean enabled) {
+        queryButton.setEnabled(enabled);
+        clearButton.setEnabled(enabled);
     }
 
     private SocketClient requireConnectedClient() {
         SocketClient client = socketClientSupplier.get();
         if (client == null || !client.isConnected()) {
             DialogUtil.showConnectFirst(this);
-            statusLabel.setText("请先连接服务器");
+            listPanel.setStatus("请先连接服务器", null);
             return null;
         }
         return client;
@@ -202,21 +173,6 @@ public class FishQueryPanel extends JPanel {
         };
     }
 
-    /** 获取当前选中的鱼类资料，未选中时提示并返回 null。 */
-    private Fish requireSelectedFish(String action) {
-        int viewRow = table.getSelectedRow();
-        if (viewRow < 0) {
-            DialogUtil.showSelectRecordFirst(this, action);
-            return null;
-        }
-        int modelRow = table.convertRowIndexToModel(viewRow);
-        Fish fish = tableModel.getFishAt(modelRow);
-        if (fish == null) {
-            DialogUtil.showSelectRecordFirst(this, action);
-        }
-        return fish;
-    }
-
     private void executeQuery() {
         SocketClient client = requireConnectedClient();
         if (client == null) {
@@ -225,8 +181,7 @@ public class FishQueryPanel extends JPanel {
 
         String[] condition = readCondition();
         setBusy(true);
-        statusLabel.setText("查询中...");
-        statusLabel.setForeground(new Color(24, 78, 119));
+        listPanel.setStatus("查询中...", new Color(24, 78, 119));
 
         Thread queryThread = new Thread(() -> {
             List<Fish> result = null;
@@ -249,155 +204,29 @@ public class FishQueryPanel extends JPanel {
 
     private void applyQueryResult(List<Fish> result, String error) {
         if (error != null) {
-            statusLabel.setText("查询失败：" + error);
-            statusLabel.setForeground(new Color(186, 48, 48));
+            listPanel.setStatus("查询失败：" + error, new Color(186, 48, 48));
             DialogUtil.showQueryFailed(this, error);
         } else {
-            tableModel.setFishList(result);
-            resultCountLabel.setText("查询结果：共 " + result.size() + " 条");
+            listPanel.setData(result);
             if (result.isEmpty()) {
-                statusLabel.setText("没有符合条件的记录");
-                statusLabel.setForeground(new Color(95, 99, 104));
+                listPanel.setStatus("没有符合条件的记录", new Color(95, 99, 104));
             } else {
-                statusLabel.setText("查询成功");
-                statusLabel.setForeground(new Color(28, 126, 74));
+                listPanel.setStatus("查询成功", new Color(28, 126, 74));
             }
         }
         setBusy(false);
     }
 
-    /** 新增鱼类：打开表单 -> 后台发送 ADD -> 成功后重新 QUERY 刷新。 */
-    private void addFish() {
-        SocketClient client = requireConnectedClient();
-        if (client == null) {
-            return;
-        }
-        Fish input = FishEditPanel.showDialog(this, null);
-        if (input == null) {
-            return; // 用户取消
-        }
-        runMutation(client, "新增", service -> {
-            service.addFish(input);
-            return "新增成功";
-        });
-    }
-
-    /** 修改鱼类：加载选中行 -> 打开表单 -> 后台发送 UPDATE -> 成功后重新 QUERY 刷新。 */
-    private void updateFish() {
-        SocketClient client = requireConnectedClient();
-        if (client == null) {
-            return;
-        }
-        Fish selected = requireSelectedFish("修改");
-        if (selected == null) {
-            return;
-        }
-        Fish input = FishEditPanel.showDialog(this, selected);
-        if (input == null) {
-            return; // 用户取消，不发送 UPDATE
-        }
-        runMutation(client, "修改", service -> {
-            service.updateFish(input);
-            return "修改成功";
-        });
-    }
-
-    /** 删除鱼类：二次确认 -> 后台发送 DELETE -> 成功后重新 QUERY 刷新。 */
-    private void deleteFish() {
-        SocketClient client = requireConnectedClient();
-        if (client == null) {
-            return;
-        }
-        Fish selected = requireSelectedFish("删除");
-        if (selected == null) {
-            return;
-        }
-        if (!DialogUtil.showDeleteConfirm(this, selected.getId(), selected.getNameCn())) {
-            return; // 用户取消，不发送 DELETE
-        }
-        String id = selected.getId();
-        runMutation(client, "删除", service -> {
-            service.deleteFish(id);
-            return "删除成功";
-        });
-    }
-
-    /**
-     * 在后台线程执行增删改，成功后按当前条件重新 QUERY，最后统一 invokeLater 更新界面。
-     */
-    private void runMutation(SocketClient client, String action, MutationTask task) {
-        String[] condition = readCondition();
-        ClientFishService service = new ClientFishService(client);
-        setBusy(true);
-        statusLabel.setText(action + "中...");
-        statusLabel.setForeground(new Color(24, 78, 119));
-
-        Thread mutationThread = new Thread(() -> {
-            String error = null;
-            String successMessage = null;
-            List<Fish> refreshed = null;
-            String refreshError = null;
-            try {
-                successMessage = task.execute(service);
-                refreshed = service.query(
-                        condition[0], condition[1], condition[2], condition[3], condition[4]);
-            } catch (ClientFishService.CrudException e) {
-                error = DialogUtil.crudErrorMessage(e.getCode(), e.getMessage());
-            } catch (ClientFishService.QueryException e) {
-                refreshError = "操作成功，但刷新列表失败：" + e.getMessage();
-            } catch (RuntimeException e) {
-                if (successMessage == null) {
-                    error = action + "失败，请稍后重试";
-                } else {
-                    refreshError = "操作成功，但刷新列表失败";
-                }
-            }
-            String finalError = error;
-            String finalSuccess = successMessage;
-            List<Fish> finalRefreshed = refreshed;
-            String finalRefreshError = refreshError;
-            SwingUtilities.invokeLater(() -> applyMutationResult(
-                    action, finalError, finalSuccess, finalRefreshed, finalRefreshError));
-        }, "fish-mutation-thread");
-        mutationThread.setDaemon(true);
-        mutationThread.start();
-    }
-
-    private void applyMutationResult(String action, String error, String successMessage,
-                                     List<Fish> refreshed, String refreshError) {
-        if (error != null) {
-            statusLabel.setText(action + "失败：" + error);
-            statusLabel.setForeground(new Color(186, 48, 48));
-            DialogUtil.showOperationFailed(this, error);
-        } else {
-            if (refreshed != null) {
-                tableModel.setFishList(refreshed);
-                resultCountLabel.setText("查询结果：共 " + refreshed.size() + " 条");
-            }
-            if (refreshError != null) {
-                statusLabel.setText(refreshError);
-                statusLabel.setForeground(new Color(186, 48, 48));
-                DialogUtil.showOperationFailed(this, refreshError);
-            } else {
-                statusLabel.setText(action + "成功");
-                statusLabel.setForeground(new Color(28, 126, 74));
-                DialogUtil.showOperationSuccess(this, successMessage);
-            }
-        }
-        setBusy(false);
-    }
-
-    @FunctionalInterface
-    private interface MutationTask {
-        String execute(ClientFishService service) throws ClientFishService.CrudException;
+    public FishListPanel getListPanel() {
+        return listPanel;
     }
 
     public FishTableModel getTableModel() {
-        return tableModel;
+        return listPanel.getTableModel();
     }
 
     public JTable getTable() {
-        return table;
+        return listPanel.getTable();
     }
 
     public JTextField getKeywordField() {
@@ -429,23 +258,23 @@ public class FishQueryPanel extends JPanel {
     }
 
     public JButton getAddButton() {
-        return addButton;
+        return listPanel.getAddButton();
     }
 
     public JButton getUpdateButton() {
-        return updateButton;
+        return listPanel.getUpdateButton();
     }
 
     public JButton getDeleteButton() {
-        return deleteButton;
+        return listPanel.getDeleteButton();
     }
 
     public JLabel getResultCountLabel() {
-        return resultCountLabel;
+        return listPanel.getResultCountLabel();
     }
 
     public JLabel getStatusLabel() {
-        return statusLabel;
+        return listPanel.getStatusLabel();
     }
 
     /** 下拉框选项：显示中文标签，提交协议规定的字段值。 */

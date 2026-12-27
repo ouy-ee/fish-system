@@ -1,0 +1,359 @@
+package com.fish.client.ui.menu;
+
+import com.fish.client.network.SocketClient;
+import com.fish.client.service.ClientFileService;
+import com.fish.client.util.DialogUtil;
+import com.fish.common.model.Fish;
+
+import javax.swing.*;
+import java.awt.Component;
+import java.util.List;
+
+/**
+ * 文件管理菜单：打开、保存、另存为、备份、恢复、导出当前结果、下载全部资料。
+ *
+ * <p>所有网络与文件操作在后台线程执行，界面更新统一使用 SwingUtilities.invokeLater；
+ * 操作成功后按当前条件重新 QUERY，并按规则维护未保存状态。</p>
+ */
+public class FileMenuBar extends JMenuBar {
+
+    /** 客户端文件状态，用于显示在当前界面并决定退出时是否需要保存确认。 */
+    public enum FileState {
+        SAVED("已保存"),
+        UNSAVED("有未保存修改"),
+        SAVING("正在保存"),
+        SAVE_FAILED("保存失败"),
+        PROCESSING("处理中...");
+
+        private final String label;
+
+        FileState(String label) {
+            this.label = label;
+        }
+
+        public String label() {
+            return label;
+        }
+
+        /** 是否存在未保存的修改（保存失败也视作未保存，退出时仍需提示）。 */
+        public boolean isDirty() {
+            return this == UNSAVED || this == SAVE_FAILED;
+        }
+    }
+
+    /** 菜单与主界面之间的最小交互契约，避免文件操作逻辑散落在 MainFrame 中。 */
+    public interface Context {
+        SocketClient getSocketClient();
+
+        /** 当前表格中的查询结果，用于导出当前结果。 */
+        List<Fish> getCurrentResult();
+
+        Component getDialogParent();
+
+        /** 更新界面上的文件状态提示文本。 */
+        void setFileStatusText(String text);
+
+        /** 文件操作成功后重新查询列表。 */
+        void refreshAfterFileOperation();
+    }
+
+    private final Context context;
+    private final JMenuItem openItem = new JMenuItem("打开");
+    private final JMenuItem saveItem = new JMenuItem("保存");
+    private final JMenuItem saveAsItem = new JMenuItem("另存为");
+    private final JMenuItem backupItem = new JMenuItem("备份");
+    private final JMenuItem restoreItem = new JMenuItem("恢复");
+    private final JMenuItem exportCurrentItem = new JMenuItem("导出当前结果");
+    private final JMenuItem downloadAllItem = new JMenuItem("下载全部资料");
+
+    private FileState fileState = FileState.SAVED;
+    private String currentFileName = ClientFileService.DEFAULT_FILE;
+    private boolean busy;
+    private String lastBackupName = "";
+
+    public FileMenuBar(Context context) {
+        this.context = context;
+        JMenu fileMenu = new JMenu("文件");
+        fileMenu.add(openItem);
+        fileMenu.add(saveItem);
+        fileMenu.add(saveAsItem);
+        fileMenu.addSeparator();
+        fileMenu.add(backupItem);
+        fileMenu.add(restoreItem);
+        fileMenu.addSeparator();
+        fileMenu.add(exportCurrentItem);
+        fileMenu.add(downloadAllItem);
+        add(fileMenu);
+
+        openItem.addActionListener(event -> openFile());
+        saveItem.addActionListener(event -> saveFile());
+        saveAsItem.addActionListener(event -> saveAsFile());
+        backupItem.addActionListener(event -> backupFile());
+        restoreItem.addActionListener(event -> restoreFile());
+        exportCurrentItem.addActionListener(event -> exportCurrentResult());
+        downloadAllItem.addActionListener(event -> downloadAllData());
+    }
+
+    public FileState getFileState() {
+        return fileState;
+    }
+
+    public boolean isDirty() {
+        return fileState.isDirty();
+    }
+
+    public String getCurrentFileName() {
+        return currentFileName;
+    }
+
+    /** CRUD 成功后由主界面调用，标记存在未保存修改。 */
+    public void markUnsaved() {
+        applyState(FileState.UNSAVED);
+    }
+
+    private void applyState(FileState state) {
+        this.fileState = state;
+        context.setFileStatusText(state.label());
+    }
+
+    private void setMenuBusy(boolean busy) {
+        this.busy = busy;
+        for (JMenuItem item : new JMenuItem[]{
+                openItem, saveItem, saveAsItem, backupItem, restoreItem,
+                exportCurrentItem, downloadAllItem}) {
+            item.setEnabled(!busy);
+        }
+    }
+
+    private SocketClient requireConnectedClient() {
+        SocketClient client = context.getSocketClient();
+        if (client == null || !client.isConnected()) {
+            DialogUtil.showConnectFirst(context.getDialogParent());
+            return null;
+        }
+        return client;
+    }
+
+    private void openFile() {
+        SocketClient client = requireConnectedClient();
+        if (client == null) {
+            return;
+        }
+        String fileName = DialogUtil.showFileNameInput(context.getDialogParent(),
+                "打开文件", "请输入要打开的数据文件名（位于 data 目录）：", currentFileName);
+        if (fileName == null) {
+            return;
+        }
+        runFileOperation("打开", service -> service.open(fileName), result -> {
+            String opened = result.fileName() == null ? fileName.trim() : result.fileName();
+            currentFileName = opened;
+            applyState(FileState.SAVED);
+        });
+    }
+
+    private void saveFile() {
+        SocketClient client = requireConnectedClient();
+        if (client == null) {
+            return;
+        }
+        String fileName = currentFileName;
+        runFileOperation("保存", service -> service.save(fileName), result -> {
+            applyState(FileState.SAVED);
+        }, true);
+    }
+
+    private void saveAsFile() {
+        SocketClient client = requireConnectedClient();
+        if (client == null) {
+            return;
+        }
+        String fileName = DialogUtil.showFileNameInput(context.getDialogParent(),
+                "另存为", "请输入新的数据文件名（位于 data 目录）：", "fish_new.txt");
+        if (fileName == null) {
+            return;
+        }
+        String normalized = fileName.trim();
+        if (normalized.equals(currentFileName)
+                && !DialogUtil.showOverwriteConfirm(context.getDialogParent(), normalized)) {
+            return;
+        }
+        runFileOperation("另存为", service -> service.saveAs(normalized), result -> {
+            currentFileName = result.fileName() == null ? normalized : result.fileName();
+            applyState(FileState.SAVED);
+        });
+    }
+
+    private void backupFile() {
+        SocketClient client = requireConnectedClient();
+        if (client == null) {
+            return;
+        }
+        runFileOperation("备份", ClientFileService::backup, result -> {
+            if (result.fileName() != null) {
+                lastBackupName = result.fileName();
+            }
+            // 备份成功不清除未保存标记
+        });
+    }
+
+    private void restoreFile() {
+        SocketClient client = requireConnectedClient();
+        if (client == null) {
+            return;
+        }
+        String fileName = DialogUtil.showFileNameInput(context.getDialogParent(),
+                "恢复备份", "请输入备份文件名（位于 data/backup 目录）：", lastBackupName);
+        if (fileName == null) {
+            return;
+        }
+        runFileOperation("恢复", service -> service.restore(fileName), result -> {
+            // 恢复只替换当前工作数据，显示未保存标记等待用户确认保存
+            applyState(FileState.UNSAVED);
+        });
+    }
+
+    private void exportCurrentResult() {
+        SocketClient client = requireConnectedClient();
+        if (client == null) {
+            return;
+        }
+        List<Fish> currentResult = context.getCurrentResult();
+        String fileName = DialogUtil.showFileNameInput(context.getDialogParent(),
+                "导出当前结果", "请输入导出文件名（位于 data/export 目录）：", "fish_query_result.txt");
+        if (fileName == null) {
+            return;
+        }
+        runFileOperation("导出当前结果",
+                service -> service.exportCurrentResult(fileName, currentResult),
+                result -> { /* 导出成功不清除未保存标记 */ });
+    }
+
+    private void downloadAllData() {
+        SocketClient client = requireConnectedClient();
+        if (client == null) {
+            return;
+        }
+        String fileName = DialogUtil.showFileNameInput(context.getDialogParent(),
+                "下载全部资料", "请输入导出文件名（位于 data/export 目录）：", "fish_all.txt");
+        if (fileName == null) {
+            return;
+        }
+        runFileOperation("下载全部资料",
+                service -> service.exportAllData(fileName),
+                result -> { /* 导出成功不清除未保存标记 */ });
+    }
+
+    /**
+     * 统一后台执行文件操作：显示处理中状态 -> 发送请求 -> invokeLater 更新状态并提示 -> 成功后重新 QUERY。
+     */
+    private void runFileOperation(String action, FileTask task,
+                                  java.util.function.Consumer<SocketClient.FileResult> onSuccess) {
+        runFileOperation(action, task, onSuccess, false);
+    }
+
+    private void runFileOperation(String action, FileTask task,
+                                  java.util.function.Consumer<SocketClient.FileResult> onSuccess,
+                                  boolean saving) {
+        SocketClient client = context.getSocketClient();
+        if (client == null || !client.isConnected()) {
+            DialogUtil.showConnectFirst(context.getDialogParent());
+            return;
+        }
+        setMenuBusy(true);
+        if (saving) {
+            applyState(FileState.SAVING);
+        } else {
+            context.setFileStatusText(action + "中...");
+        }
+
+        Thread worker = new Thread(() -> {
+            SocketClient.FileResult result = null;
+            String error = null;
+            try {
+                result = task.execute(new ClientFileService(client));
+            } catch (ClientFileService.FileException e) {
+                error = e.getMessage();
+            } catch (RuntimeException e) {
+                error = action + "失败，请稍后重试";
+            }
+            SocketClient.FileResult finalResult = result;
+            String finalError = error;
+            SwingUtilities.invokeLater(() -> {
+                setMenuBusy(false);
+                if (finalError != null) {
+                    // 操作失败：保留原有数据与未保存标记
+                    applyState(saving ? FileState.SAVE_FAILED : fileState);
+                    DialogUtil.showOperationFailed(context.getDialogParent(), finalError);
+                    return;
+                }
+                onSuccess.accept(finalResult);
+                String message = finalResult.message() == null || finalResult.message().isBlank()
+                        ? action + "成功" : finalResult.message();
+                DialogUtil.showOperationSuccess(context.getDialogParent(), message);
+                context.refreshAfterFileOperation();
+            });
+        }, "fish-file-operation-thread");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /**
+     * 退出前检查未保存状态：有修改时提示“当前有未保存的修改，是否保存？”。
+     *
+     * @param onProceed 允许关闭窗口时执行的回调（释放连接并 dispose）
+     */
+    public void confirmSaveBeforeExit(Runnable onProceed) {
+        if (busy) {
+            return; // 文件操作进行中，暂不退出
+        }
+        if (!isDirty()) {
+            onProceed.run();
+            return;
+        }
+        int choice = DialogUtil.showSaveBeforeExitConfirm(context.getDialogParent());
+        if (choice == JOptionPane.NO_OPTION) {
+            onProceed.run();
+            return;
+        }
+        if (choice != JOptionPane.YES_OPTION) {
+            return; // 取消或关闭对话框
+        }
+
+        SocketClient client = context.getSocketClient();
+        if (client == null || !client.isConnected()) {
+            DialogUtil.showConnectFirst(context.getDialogParent());
+            return;
+        }
+        String fileName = currentFileName;
+        setMenuBusy(true);
+        applyState(FileState.SAVING);
+        Thread worker = new Thread(() -> {
+            String error = null;
+            try {
+                new ClientFileService(client).save(fileName);
+            } catch (ClientFileService.FileException e) {
+                error = e.getMessage();
+            } catch (RuntimeException e) {
+                error = "保存失败，请稍后重试";
+            }
+            String finalError = error;
+            SwingUtilities.invokeLater(() -> {
+                setMenuBusy(false);
+                if (finalError != null) {
+                    applyState(FileState.SAVE_FAILED);
+                    DialogUtil.showOperationFailed(context.getDialogParent(), finalError);
+                    return;
+                }
+                applyState(FileState.SAVED);
+                onProceed.run();
+            });
+        }, "fish-exit-save-thread");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    @FunctionalInterface
+    private interface FileTask {
+        SocketClient.FileResult execute(ClientFileService service) throws ClientFileService.FileException;
+    }
+}

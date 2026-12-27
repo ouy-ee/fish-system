@@ -1,15 +1,19 @@
 package com.fish.client.ui;
 
 import com.fish.client.network.SocketClient;
+import com.fish.client.ui.menu.FileMenuBar;
 import com.fish.client.ui.panel.FishQueryPanel;
 import com.fish.client.util.DialogUtil;
+import com.fish.common.model.Fish;
+
+import java.util.List;
 
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
-/** 客户端主界面：上方为连接控制区，下方为鱼类查询与增删改区。 */
+/** 客户端主界面：上方为连接控制区，下方为鱼类查询与增删改区，顶部为文件管理菜单。 */
 public class MainFrame extends JFrame {
 
     private final JTextField nicknameField = new JTextField(20);
@@ -17,26 +21,61 @@ public class MainFrame extends JFrame {
     private final JLabel connectionStatusLabel = new JLabel("未连接");
     private final JLabel serverNameLabel = new JLabel("-");
     private final JLabel serverVersionLabel = new JLabel("-");
-    private final FishQueryPanel queryPanel = new FishQueryPanel(this::getSocketClient);
+    private final JLabel fileStatusLabel = new JLabel(FileMenuBar.FileState.SAVED.label());
+    private final FishQueryPanel queryPanel = new FishQueryPanel(this::getSocketClient, this::markUnsaved);
+    private final FileMenuBar fileMenuBar = new FileMenuBar(new FileMenuBar.Context() {
+        @Override
+        public SocketClient getSocketClient() {
+            return MainFrame.this.getSocketClient();
+        }
+
+        @Override
+        public List<Fish> getCurrentResult() {
+            return queryPanel.getTableModel().getFishList();
+        }
+
+        @Override
+        public Component getDialogParent() {
+            return MainFrame.this;
+        }
+
+        @Override
+        public void setFileStatusText(String text) {
+            fileStatusLabel.setText(text == null ? "" : text);
+        }
+
+        @Override
+        public void refreshAfterFileOperation() {
+            queryPanel.refresh();
+        }
+    });
 
     private transient SocketClient socketClient;
 
     public MainFrame() {
         super("海洋鱼类信息管理系统");
-        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        setSize(940, 700);
-        setMinimumSize(new Dimension(820, 600));
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        setJMenuBar(fileMenuBar);
+        setSize(980, 720);
+        setMinimumSize(new Dimension(860, 620));
         setLocationRelativeTo(null);
         setContentPane(createContentPane());
         connectButton.addActionListener(event -> connectToServer());
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent event) {
-                if (socketClient != null) {
-                    socketClient.close();
-                }
+                fileMenuBar.confirmSaveBeforeExit(() -> {
+                    if (socketClient != null) {
+                        socketClient.close();
+                    }
+                    MainFrame.this.dispose();
+                });
             }
         });
+    }
+
+    private void markUnsaved() {
+        fileMenuBar.markUnsaved();
     }
 
     private JPanel createContentPane() {
@@ -60,7 +99,7 @@ public class MainFrame extends JFrame {
         JLabel title = new JLabel("海洋鱼类信息管理系统");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 23f));
         title.setForeground(new java.awt.Color(24, 78, 119));
-        JLabel subtitle = new JLabel("客户端连接、鱼类资料查询与增删改");
+        JLabel subtitle = new JLabel("客户端连接、鱼类资料查询、增删改与文件管理");
         subtitle.setForeground(new java.awt.Color(95, 99, 104));
         panel.add(title, BorderLayout.NORTH);
         panel.add(subtitle, BorderLayout.SOUTH);
@@ -98,10 +137,11 @@ public class MainFrame extends JFrame {
     }
 
     private JPanel createStatusPanel() {
-        JPanel panel = new JPanel(new GridLayout(1, 3, 12, 0));
+        JPanel panel = new JPanel(new GridLayout(1, 4, 12, 0));
         panel.add(createStatusCard("连接状态", connectionStatusLabel));
         panel.add(createStatusCard("服务器名称", serverNameLabel));
         panel.add(createStatusCard("服务器版本", serverVersionLabel));
+        panel.add(createStatusCard("文件状态", fileStatusLabel));
         return panel;
     }
 
@@ -204,5 +244,13 @@ public class MainFrame extends JFrame {
 
     public FishQueryPanel getQueryPanel() {
         return queryPanel;
+    }
+
+    public FileMenuBar getFileMenuBar() {
+        return fileMenuBar;
+    }
+
+    public JLabel getFileStatusLabel() {
+        return fileStatusLabel;
     }
 }

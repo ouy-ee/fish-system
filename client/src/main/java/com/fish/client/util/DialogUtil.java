@@ -85,6 +85,37 @@ public final class DialogUtil {
                 "操作失败");
     }
 
+    /**
+     * 输入文件名的模态对话框。
+     *
+     * @return 用户确认后的文件名；取消返回 null
+     */
+    public static String showFileNameInput(Component parent, String title,
+                                            String message, String initialValue) {
+        Object input = JOptionPane.showInputDialog(parent, message, title,
+                JOptionPane.QUESTION_MESSAGE, null, null, initialValue);
+        return input == null ? null : String.valueOf(input);
+    }
+
+    /** 另存为覆盖当前正在编辑文件时的二次确认。 */
+    public static boolean showOverwriteConfirm(Component parent, String fileName) {
+        int choice = JOptionPane.showConfirmDialog(parent,
+                "目标文件“" + fileName + "”是当前正在编辑的文件，确定要覆盖吗？",
+                "覆盖确认", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        return choice == JOptionPane.YES_OPTION;
+    }
+
+    /**
+     * 退出前存在未保存修改时的提示。
+     *
+     * @return “保存”返回 YES_OPTION，“不保存”返回 NO_OPTION，“取消”返回 CANCEL_OPTION
+     */
+    public static int showSaveBeforeExitConfirm(Component parent) {
+        return JOptionPane.showConfirmDialog(parent,
+                "当前有未保存的修改，是否保存？",
+                "退出确认", JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
+    }
+
     private static void showWarning(Component parent, String message) {
         JOptionPane.showMessageDialog(parent, message, "提示", JOptionPane.WARNING_MESSAGE);
     }
