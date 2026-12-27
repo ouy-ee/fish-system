@@ -19,15 +19,19 @@ import java.util.stream.Collectors;
  * 负责查询以及新增、修改、删除服务器当前工作数据。
  * 查询过程不修改原始工作数据；修改操作统一由本类管理，
  * 检查 id 和写入数据在同一个 synchronized 临界区内完成，保证线程安全。
+ * 修改操作与 FileService 的文件操作共享 repository 锁，
+ * 保证保存/打开/恢复与增删改之间不会交叉执行，未保存状态不会错乱。
  */
 public class FishService {
 
     private static final String SORT_FIELD_MAX_LENGTH = "maxLengthCm";
 
     private final FishRepository repository;
+    private final FileService fileService;
 
-    public FishService(FishRepository repository) {
+    public FishService(FishRepository repository, FileService fileService) {
         this.repository = repository;
+        this.fileService = fileService;
     }
 
     /**
@@ -86,72 +90,82 @@ public class FishService {
 
     /**
      * 新增一条鱼类资料。
-     * 校验字段 -> 检查 id 重复 -> 加入当前工作数据。
+     * 校验字段 -> 检查 id 重复 -> 加入当前工作数据 -> 标记未保存。
      * 检查 id 与写入在同一临界区内完成，失败时不改变原数据。
      *
      * @param fish     新增的鱼类资料，字段会被去除首尾空格
      * @param operator 操作人（clientId），用于日志记录
      */
-    public synchronized Response<?> addFish(Fish fish, String operator) {
-        FishValidator.trim(fish);
-        String error = FishValidator.validate(fish);
-        if (error != null) {
-            ServerLogger.warn("新增鱼类校验失败 operator=" + operator + " 原因：" + error);
-            return new Response<>(ServerConfig.BAD_REQUEST, error, null);
+    public Response<?> addFish(Fish fish, String operator) {
+        synchronized (repository) {
+            FishValidator.trim(fish);
+            String error = FishValidator.validate(fish);
+            if (error != null) {
+                ServerLogger.warn("新增鱼类校验失败 operator=" + operator + " 原因：" + error);
+                return new Response<>(ServerConfig.BAD_REQUEST, error, null);
+            }
+            if (repository.existsById(fish.getId())) {
+                ServerLogger.warn("新增鱼类编号重复 operator=" + operator + " id=" + fish.getId());
+                return new Response<>(ServerConfig.CONFLICT, "鱼类编号已存在", null);
+            }
+            repository.add(fish);
+            fileService.markDirty();
+            ServerLogger.info("新增鱼类成功 operator=" + operator + " id=" + fish.getId());
+            return new Response<>(SystemConstants.SUCCESS, "新增成功", new IdData(fish.getId()));
         }
-        if (repository.existsById(fish.getId())) {
-            ServerLogger.warn("新增鱼类编号重复 operator=" + operator + " id=" + fish.getId());
-            return new Response<>(ServerConfig.CONFLICT, "鱼类编号已存在", null);
-        }
-        repository.add(fish);
-        ServerLogger.info("新增鱼类成功 operator=" + operator + " id=" + fish.getId());
-        return new Response<>(SystemConstants.SUCCESS, "新增成功", new IdData(fish.getId()));
     }
 
     /**
      * 修改一条鱼类资料。
-     * 校验字段 -> 检查 id 存在 -> 按 id 替换资料，id 只用于定位、不会被修改。
+     * 校验字段 -> 检查 id 存在 -> 按 id 替换资料 -> 标记未保存。
+     * id 只用于定位、不会被修改。
      * 检查 id 与写入在同一临界区内完成，修改失败时原资料保持不变。
      *
      * @param fish     修改后的鱼类资料
      * @param operator 操作人（clientId），用于日志记录
      */
-    public synchronized Response<?> updateFish(Fish fish, String operator) {
-        FishValidator.trim(fish);
-        String error = FishValidator.validate(fish);
-        if (error != null) {
-            ServerLogger.warn("修改鱼类校验失败 operator=" + operator + " 原因：" + error);
-            return new Response<>(ServerConfig.BAD_REQUEST, error, null);
+    public Response<?> updateFish(Fish fish, String operator) {
+        synchronized (repository) {
+            FishValidator.trim(fish);
+            String error = FishValidator.validate(fish);
+            if (error != null) {
+                ServerLogger.warn("修改鱼类校验失败 operator=" + operator + " 原因：" + error);
+                return new Response<>(ServerConfig.BAD_REQUEST, error, null);
+            }
+            if (!repository.existsById(fish.getId())) {
+                ServerLogger.warn("修改鱼类资料不存在 operator=" + operator + " id=" + fish.getId());
+                return new Response<>(ServerConfig.NOT_FOUND, "鱼类资料不存在", null);
+            }
+            repository.update(fish);
+            fileService.markDirty();
+            ServerLogger.info("修改鱼类成功 operator=" + operator + " id=" + fish.getId());
+            return new Response<>(SystemConstants.SUCCESS, "修改成功", new IdData(fish.getId()));
         }
-        if (!repository.existsById(fish.getId())) {
-            ServerLogger.warn("修改鱼类资料不存在 operator=" + operator + " id=" + fish.getId());
-            return new Response<>(ServerConfig.NOT_FOUND, "鱼类资料不存在", null);
-        }
-        repository.update(fish);
-        ServerLogger.info("修改鱼类成功 operator=" + operator + " id=" + fish.getId());
-        return new Response<>(SystemConstants.SUCCESS, "修改成功", new IdData(fish.getId()));
     }
 
     /**
      * 删除一条鱼类资料。
-     * 检查 id 存在 -> 从当前工作数据中移除。
+     * 检查 id 存在 -> 从当前工作数据中移除 -> 标记未保存。
      * 删除失败时不能改变其他资料。
      *
      * @param id       要删除的鱼类 id
      * @param operator 操作人（clientId），用于日志记录
      */
-    public synchronized Response<?> deleteFish(String id, String operator) {
-        if (id == null || id.trim().isEmpty()) {
-            ServerLogger.warn("删除鱼类编号为空 operator=" + operator);
-            return new Response<>(ServerConfig.BAD_REQUEST, "鱼类编号不能为空", null);
+    public Response<?> deleteFish(String id, String operator) {
+        synchronized (repository) {
+            if (id == null || id.trim().isEmpty()) {
+                ServerLogger.warn("删除鱼类编号为空 operator=" + operator);
+                return new Response<>(ServerConfig.BAD_REQUEST, "鱼类编号不能为空", null);
+            }
+            id = id.trim();
+            if (!repository.deleteById(id)) {
+                ServerLogger.warn("删除鱼类资料不存在 operator=" + operator + " id=" + id);
+                return new Response<>(ServerConfig.NOT_FOUND, "鱼类资料不存在", null);
+            }
+            fileService.markDirty();
+            ServerLogger.info("删除鱼类成功 operator=" + operator + " id=" + id);
+            return new Response<>(SystemConstants.SUCCESS, "删除成功", new IdData(id));
         }
-        id = id.trim();
-        if (!repository.deleteById(id)) {
-            ServerLogger.warn("删除鱼类资料不存在 operator=" + operator + " id=" + id);
-            return new Response<>(ServerConfig.NOT_FOUND, "鱼类资料不存在", null);
-        }
-        ServerLogger.info("删除鱼类成功 operator=" + operator + " id=" + id);
-        return new Response<>(SystemConstants.SUCCESS, "删除成功", new IdData(id));
     }
 
     /**

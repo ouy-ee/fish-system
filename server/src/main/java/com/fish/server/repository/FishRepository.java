@@ -25,6 +25,12 @@ public interface FishRepository {
     void load() throws IOException;
 
     /**
+     * 用一份已校验的数据整体替换当前工作数据。
+     * 用于打开文件和恢复备份：只有新数据校验成功后，调用方才可以调用本方法。
+     */
+    void replaceAll(List<Fish> fishes);
+
+    /**
      * 判断 id 是否存在。
      */
     boolean existsById(String id);
