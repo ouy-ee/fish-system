@@ -9,7 +9,7 @@ import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
-/** 客户端主界面：上方为连接控制区，下方为鱼类查询区。 */
+/** 客户端主界面：上方为连接控制区，下方为鱼类查询与增删改区。 */
 public class MainFrame extends JFrame {
 
     private final JTextField nicknameField = new JTextField(20);
@@ -60,7 +60,7 @@ public class MainFrame extends JFrame {
         JLabel title = new JLabel("海洋鱼类信息管理系统");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 23f));
         title.setForeground(new java.awt.Color(24, 78, 119));
-        JLabel subtitle = new JLabel("客户端连接与鱼类资料查询");
+        JLabel subtitle = new JLabel("客户端连接、鱼类资料查询与增删改");
         subtitle.setForeground(new java.awt.Color(95, 99, 104));
         panel.add(title, BorderLayout.NORTH);
         panel.add(subtitle, BorderLayout.SOUTH);
