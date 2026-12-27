@@ -1,0 +1,171 @@
+package com.fish.client.network;
+
+import com.fish.common.protocol.MessageType;
+import com.fish.common.protocol.Request;
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.*;
+import java.net.ConnectException;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 负责客户端与服务端之间的一次 CONNECT 握手。
+ *
+ * <p>网络 IO 由调用方放到后台线程执行；本类不触碰 Swing 组件。</p>
+ */
+public class SocketClient implements AutoCloseable {
+    public static final String DEFAULT_HOST = "127.0.0.1";
+    public static final int DEFAULT_PORT = 8888;
+
+    private final Gson gson = new Gson();
+    private Socket socket;
+    private BufferedReader reader;
+    private PrintWriter writer;
+
+    /**
+     * 连接服务器并发送 CONNECT 请求。失败时返回失败结果，不把网络异常抛给 UI 线程。
+     */
+    public ConnectResult connect(String nickname) {
+        return connect(DEFAULT_HOST, DEFAULT_PORT, nickname);
+    }
+
+    /**
+     * 可指定地址的连接入口，便于联调和自动化测试；正式客户端使用默认地址入口。
+     */
+    public ConnectResult connect(String host, int port, String nickname) {
+        close();
+        try {
+            socket = new Socket(host, port);
+            reader = new BufferedReader(new InputStreamReader(
+                    socket.getInputStream(), StandardCharsets.UTF_8));
+            writer = new PrintWriter(new OutputStreamWriter(
+                    socket.getOutputStream(), StandardCharsets.UTF_8), true);
+
+            Request request = new Request();
+            request.setType(MessageType.CONNECT);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("nickname", nickname);
+            request.setData(data);
+
+            // PrintWriter 使用 UTF-8 输出，并通过 println + flush 保证一行一个 JSON。
+            writer.println(gson.toJson(request));
+            writer.flush();
+
+            String line = reader.readLine();
+            if (line == null || line.isBlank()) {
+                close();
+                return ConnectResult.failure(FailureType.CONNECTION_FAILED, "服务器未返回响应");
+            }
+            ConnectResult result = parseResponse(line);
+            if (!result.success()) {
+                close();
+            }
+            return result;
+        } catch (ConnectException e) {
+            close();
+            return ConnectResult.failure(FailureType.SERVER_UNAVAILABLE, "服务器未启动或无法连接");
+        } catch (IOException e) {
+            close();
+            return ConnectResult.failure(FailureType.CONNECTION_FAILED, "连接失败：" + safeMessage(e));
+        } catch (RuntimeException e) {
+            close();
+            return ConnectResult.failure(FailureType.SERVER_ERROR, "服务器返回数据格式错误");
+        }
+    }
+
+    private ConnectResult parseResponse(String line) {
+        JsonObject response = JsonParser.parseString(line).getAsJsonObject();
+        int code = response.has("code") && !response.get("code").isJsonNull()
+                ? response.get("code").getAsInt() : 500;
+        String message = response.has("message") && !response.get("message").isJsonNull()
+                ? response.get("message").getAsString() : "服务器未返回提示信息";
+
+        JsonObject data = null;
+        JsonElement dataElement = response.get("data");
+        if (dataElement != null && dataElement.isJsonObject()) {
+            data = dataElement.getAsJsonObject();
+        }
+
+        if (code != 200) {
+            return ConnectResult.failure(FailureType.SERVER_ERROR, message, code);
+        }
+        String serverName = getString(data, "serverName", "-");
+        String serverVersion = getString(data, "serverVersion", "-");
+        String clientId = getString(data, "clientId", "-");
+        return ConnectResult.success(message, serverName, serverVersion, clientId, code);
+    }
+
+    private static String getString(JsonObject object, String key, String fallback) {
+        if (object == null || !object.has(key) || object.get(key).isJsonNull()) {
+            return fallback;
+        }
+        String value = object.get(key).getAsString();
+        return value.isBlank() ? fallback : value;
+    }
+
+    private static String safeMessage(IOException exception) {
+        return exception.getMessage() == null || exception.getMessage().isBlank()
+                ? exception.getClass().getSimpleName() : exception.getMessage();
+    }
+
+    public boolean isConnected() {
+        return socket != null && socket.isConnected() && !socket.isClosed();
+    }
+
+    @Override
+    public void close() {
+        closeQuietly(reader);
+        closeQuietly(writer);
+        closeQuietly(socket);
+        reader = null;
+        writer = null;
+        socket = null;
+    }
+
+    private static void closeQuietly(AutoCloseable resource) {
+        if (resource == null) {
+            return;
+        }
+        try {
+            resource.close();
+        } catch (Exception ignored) {
+            // 关闭阶段不覆盖原始错误。
+        }
+    }
+
+    public enum FailureType {
+        SERVER_UNAVAILABLE,
+        CONNECTION_FAILED,
+        SERVER_ERROR
+    }
+
+    public record ConnectResult(
+            boolean success,
+            String message,
+            String serverName,
+            String serverVersion,
+            String clientId,
+            int code,
+            FailureType failureType) {
+
+        public static ConnectResult success(String message, String serverName,
+                                             String serverVersion, String clientId, int code) {
+            return new ConnectResult(true, message, serverName, serverVersion,
+                    clientId, code, null);
+        }
+
+        public static ConnectResult failure(FailureType type, String message) {
+            return failure(type, message, 500);
+        }
+
+        public static ConnectResult failure(FailureType type, String message, int code) {
+            return new ConnectResult(false, message, "-", "-", "-", code, type);
+        }
+    }
+}
