@@ -1,0 +1,54 @@
+package com.fish.server;
+
+import com.fish.server.config.ServerConfig;
+import com.fish.server.network.ClientHandler;
+import com.fish.server.util.ServerLogger;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+
+/**
+ * 服务器启动入口。
+ * 启动流程：
+ * 创建日志目录 -> 启动日志系统 -> 监听 8888 -> 循环 accept()
+ * -> 为每个客户端创建 ClientHandler 线程 -> 继续等待下一个客户端。
+ */
+public class ServerApplication {
+
+    public static void main(String[] args) {
+        // 1. 创建 logs 目录并启动日志系统
+        ServerLogger.init();
+
+        // 2. 创建 ServerSocket，监听默认端口
+        ServerSocket serverSocket;
+        try {
+            serverSocket = new ServerSocket(ServerConfig.DEFAULT_PORT);
+        } catch (IOException e) {
+            // 端口被占用等启动期致命错误：记录日志后退出
+            ServerLogger.error("服务器启动失败，端口不可用，端口：" + ServerConfig.DEFAULT_PORT, e);
+            return;
+        }
+
+        ServerLogger.info("服务器已启动，端口：" + ServerConfig.DEFAULT_PORT);
+        ServerLogger.info("等待客户端连接...");
+
+        // 3. 循环等待客户端连接，服务器异常时记录日志，不直接结束程序
+        while (true) {
+            try {
+                Socket socket = serverSocket.accept();
+                ClientHandler handler = new ClientHandler(socket);
+                new Thread(handler, "client-handler-" + socket.getPort()).start();
+            } catch (IOException e) {
+                ServerLogger.error("等待客户端连接异常", e);
+                // 短暂休眠，避免异常连续出现时忙循环
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+    }
+}
