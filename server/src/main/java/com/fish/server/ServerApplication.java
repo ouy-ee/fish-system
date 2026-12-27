@@ -2,7 +2,10 @@ package com.fish.server;
 
 import com.fish.server.config.ServerConfig;
 import com.fish.server.network.ClientHandler;
+import com.fish.server.network.ClientSessionManager;
 import com.fish.server.repository.FishFileRepository;
+import com.fish.server.service.AnnotationService;
+import com.fish.server.service.ChatService;
 import com.fish.server.service.FileService;
 import com.fish.server.service.FishService;
 import com.fish.server.util.ServerLogger;
@@ -44,7 +47,12 @@ public class ServerApplication {
             return;
         }
 
-        // 4. 创建 ServerSocket，监听默认端口
+        // 4. 创建聊天服务和批注服务，供所有 ClientHandler 共享
+        ClientSessionManager sessionManager = ClientSessionManager.getInstance();
+        ChatService chatService = new ChatService(sessionManager);
+        AnnotationService annotationService = new AnnotationService(repository);
+
+        // 5. 创建 ServerSocket，监听默认端口
         ServerSocket serverSocket;
         try {
             serverSocket = new ServerSocket(ServerConfig.DEFAULT_PORT);
@@ -57,11 +65,11 @@ public class ServerApplication {
         ServerLogger.info("服务器已启动，端口：" + ServerConfig.DEFAULT_PORT);
         ServerLogger.info("等待客户端连接...");
 
-        // 5. 循环等待客户端连接，服务器异常时记录日志，不直接结束程序
+        // 6. 循环等待客户端连接，服务器异常时记录日志，不直接结束程序
         while (true) {
             try {
                 Socket socket = serverSocket.accept();
-                ClientHandler handler = new ClientHandler(socket, fishService, fileService);
+                ClientHandler handler = new ClientHandler(socket, fishService, fileService, chatService, annotationService);
                 new Thread(handler, "client-handler-" + socket.getPort()).start();
             } catch (IOException e) {
                 ServerLogger.error("等待客户端连接异常", e);
@@ -76,4 +84,3 @@ public class ServerApplication {
         }
     }
 }
-

@@ -7,11 +7,16 @@ import com.fish.common.protocol.MessageType;
 import com.fish.common.protocol.Request;
 import com.fish.common.protocol.Response;
 import com.fish.server.config.ServerConfig;
+import com.fish.server.service.AnnotationService;
+import com.fish.server.service.ChatService;
 import com.fish.server.service.FileService;
 import com.fish.server.service.FishService;
+import com.fish.server.util.ImagePathUtil;
+import com.fish.server.util.OperationLogService;
 import com.fish.server.util.ServerLogger;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 
 import java.io.BufferedReader;
@@ -28,8 +33,10 @@ import java.util.Map;
 /**
  * 客户端连接处理器，每个客户端连接对应一个线程。
  * 支持 CONNECT 握手、QUERY/REFRESH 查询以及 ADD、UPDATE、DELETE 增删改，
- * 支持 OPEN、SAVE、SAVE_AS、BACKUP、RESTORE、EXPORT 文件操作：
+ * 支持 OPEN、SAVE、SAVE_AS、BACKUP、RESTORE、EXPORT 文件操作，
+ * 支持 GET_DETAIL 详情、CHAT 聊天广播和 ANNOTATION 批注：
  * 读取一行 JSON -> 解析 Request -> 按 type 分发 -> 返回响应。
+ * 聊天广播由服务器主动推送给所有在线客户端，本线程只负责读取该连接的输入流。
  */
 public class ClientHandler implements Runnable {
 
@@ -39,14 +46,22 @@ public class ClientHandler implements Runnable {
     private final Socket socket;
     private final FishService fishService;
     private final FileService fileService;
+    private final ChatService chatService;
+    private final AnnotationService annotationService;
 
     /** 本连接 CONNECT 成功后分配的 clientId，未连接时为 null */
     private String clientId;
 
-    public ClientHandler(Socket socket, FishService fishService, FileService fileService) {
+    /** 本连接 CONNECT 时登记的昵称，聊天和批注以服务器登记的为准 */
+    private String nickname;
+
+    public ClientHandler(Socket socket, FishService fishService, FileService fileService,
+                         ChatService chatService, AnnotationService annotationService) {
         this.socket = socket;
         this.fishService = fishService;
         this.fileService = fileService;
+        this.chatService = chatService;
+        this.annotationService = annotationService;
     }
 
     /**
@@ -101,6 +116,7 @@ public class ClientHandler implements Runnable {
                     switch (request.getType()) {
                         case CONNECT -> handleConnect(request, writer, address);
                         case QUERY -> handleQuery(request, writer, address);
+                        case GET_DETAIL -> handleGetDetail(request, writer, address);
                         case ADD -> handleAdd(request, writer, address);
                         case UPDATE -> handleUpdate(request, writer, address);
                         case DELETE -> handleDelete(request, writer, address);
@@ -111,6 +127,8 @@ public class ClientHandler implements Runnable {
                         case RESTORE -> handleRestore(request, writer, address);
                         case EXPORT -> handleExport(request, writer, address);
                         case REFRESH -> handleRefresh(request, writer, address);
+                        case CHAT -> handleChat(request, writer, address);
+                        case ANNOTATION -> handleAnnotation(request, writer, address);
                         default -> {
                             ServerLogger.warn("收到不支持的消息类型 address=" + address + " type=" + request.getType());
                             send(writer, new Response<>(ServerConfig.BAD_REQUEST, "不支持的消息类型：" + request.getType(), null));
@@ -119,18 +137,22 @@ public class ClientHandler implements Runnable {
                 } catch (Exception e) {
                     // 单个请求出错不能导致服务器崩溃：记录日志、返回 500、继续服务
                     ServerLogger.error("处理请求异常 address=" + address + " type=" + request.getType(), e);
+                    OperationLogService.log(clientId, "ERROR", null, "FAILED");
                     send(writer, new Response<>(SystemConstants.ERROR, "服务器内部错误", null));
                 }
             }
 
             // readLine 返回 null：客户端正常关闭连接
             ServerLogger.info("客户端断开 clientId=" + clientId + " address=" + address);
+            OperationLogService.log(clientId, "DISCONNECT", null, "SUCCESS");
         } catch (IOException e) {
             // 客户端异常断开连接
             ServerLogger.info("客户端断开 clientId=" + clientId + " address=" + address + " 异常：" + e.getMessage());
+            OperationLogService.log(clientId, "DISCONNECT", null, "FAILED");
         } catch (Exception e) {
             // 服务器内部异常只写入日志，不向客户端发送 Java 堆栈
             ServerLogger.error("处理客户端消息异常 clientId=" + clientId + " address=" + address, e);
+            OperationLogService.log(clientId, "ERROR", null, "FAILED");
         } finally {
             // 释放连接并从在线客户端列表移除
             ClientSessionManager.getInstance().remove(clientId);
@@ -157,8 +179,10 @@ public class ClientHandler implements Runnable {
         }
 
         // nickname 有效：生成 clientId 并注册在线客户端
-        clientId = ClientSessionManager.getInstance().register(writer);
-        ServerLogger.info("客户端连接成功 clientId=" + clientId + " address=" + address);
+        this.nickname = nickname;
+        clientId = ClientSessionManager.getInstance().register(writer, nickname);
+        ServerLogger.info("客户端连接成功 clientId=" + clientId + " nickname=" + nickname + " address=" + address);
+        OperationLogService.log(clientId, "CONNECT", null, "SUCCESS");
 
         ConnectData data = new ConnectData(ServerConfig.SERVER_NAME, ServerConfig.SERVER_VERSION, clientId);
         send(writer, new Response<>(SystemConstants.SUCCESS, "连接成功", data));
@@ -293,12 +317,90 @@ public class ClientHandler implements Runnable {
     }
 
     /**
-     * 处理 REFRESH 刷新：返回服务器当前全部数据，供其他客户端获取最新数据。
+     * 处理 REFRESH 刷新：返回服务器当前全部数据（recordCount + fishList），
+     * 供其他客户端获取最新数据。
      */
     private void handleRefresh(Request request, PrintWriter writer, String address) {
         List<Fish> fishes = fishService.findAll();
         ServerLogger.info("刷新成功 address=" + address + " 返回 " + fishes.size() + " 条");
-        send(writer, new Response<>(SystemConstants.SUCCESS, "刷新成功", fishes));
+        send(writer, new Response<>(SystemConstants.SUCCESS, "刷新成功", new RefreshData(fishes.size(), fishes)));
+    }
+
+    /**
+     * 处理 GET_DETAIL 查看详情：解析 data.id -> 查找鱼类资料。
+     * data 在鱼类八字段之外附带受控图片相对路径 imagePath（图片不存在时为 null），
+     * 客户端不能传入任意图片路径。
+     */
+    private void handleGetDetail(Request request, PrintWriter writer, String address) {
+        String id = getString(request.getData(), "id");
+        if (id.isEmpty()) {
+            ServerLogger.warn("查看详情编号为空 address=" + address);
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "鱼类编号不能为空", null));
+            return;
+        }
+        Fish fish = fishService.findById(id);
+        if (fish == null) {
+            ServerLogger.warn("查看详情资料不存在 address=" + address + " id=" + id);
+            send(writer, new Response<>(ServerConfig.NOT_FOUND, "鱼类资料不存在", null));
+            return;
+        }
+
+        // 鱼类八字段 + 受控图片路径
+        JsonObject detail = GSON.toJsonTree(fish).getAsJsonObject();
+        String imagePath = ImagePathUtil.getImagePath(fish.getId());
+        detail.addProperty("imagePath", ImagePathUtil.exists(fish.getId()) ? imagePath : null);
+        send(writer, new Response<>(SystemConstants.SUCCESS, "获取详情成功", detail));
+    }
+
+    /**
+     * 处理 CHAT 聊天：解析 message、nickname、sendTime -> ChatService 校验并广播。
+     * 广播消息同时发给发送者，作为服务器确认，因此成功时不再单独返回响应。
+     * 昵称以 CONNECT 登记的为准；校验失败时返回 400，不广播。
+     */
+    private void handleChat(Request request, PrintWriter writer, String address) {
+        String message = getString(request.getData(), "message");
+        String nickname = this.nickname != null ? this.nickname : getString(request.getData(), "nickname");
+        String sendTime = getString(request.getData(), "sendTime");
+
+        String error = chatService.sendChatMessage(clientId, nickname, message, sendTime);
+        if (error != null) {
+            ServerLogger.warn("聊天消息校验失败 address=" + address + " 原因：" + error);
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, error, null));
+        }
+    }
+
+    /**
+     * 处理 ANNOTATION 批注：解析 action、fishId 等参数 ->
+     * action 为 ADD 时添加批注，为 LIST 时查询批注，其他值返回 400。
+     */
+    private void handleAnnotation(Request request, PrintWriter writer, String address) {
+        String action = getString(request.getData(), "action");
+        String fishId = getString(request.getData(), "fishId");
+
+        if ("ADD".equalsIgnoreCase(action)) {
+            String nickname = this.nickname != null ? this.nickname : getString(request.getData(), "nickname");
+            String content = getString(request.getData(), "content");
+            String createdAt = getString(request.getData(), "createdAt");
+            send(writer, annotationService.addAnnotation(fishId, nickname, content, createdAt, clientId));
+        } else if ("LIST".equalsIgnoreCase(action)) {
+            send(writer, annotationService.listAnnotations(fishId, clientId));
+        } else {
+            ServerLogger.warn("批注操作类型错误 address=" + address + " action=" + action);
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "批注操作必须为 ADD 或 LIST", null));
+        }
+    }
+
+    /**
+     * REFRESH 响应数据：记录数和鱼类列表。
+     */
+    private static class RefreshData {
+        private final int recordCount;
+        private final List<Fish> fishList;
+
+        RefreshData(int recordCount, List<Fish> fishList) {
+            this.recordCount = recordCount;
+            this.fishList = fishList;
+        }
     }
 
     /**

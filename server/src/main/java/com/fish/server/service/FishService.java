@@ -6,6 +6,7 @@ import com.fish.common.model.QueryCondition;
 import com.fish.common.protocol.Response;
 import com.fish.server.config.ServerConfig;
 import com.fish.server.repository.FishRepository;
+import com.fish.server.util.OperationLogService;
 import com.fish.server.util.ServerLogger;
 
 import java.io.IOException;
@@ -47,6 +48,25 @@ public class FishService {
      */
     public List<Fish> findAll() {
         return repository.findAll();
+    }
+
+    /**
+     * 按 id 查找一条鱼类资料，用于详情查看和对比。
+     *
+     * @return 鱼类资料，不存在时返回 null
+     */
+    public Fish findById(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            return null;
+        }
+        synchronized (repository) {
+            for (Fish fish : repository.findAll()) {
+                if (id.trim().equals(fish.getId())) {
+                    return fish;
+                }
+            }
+            return null;
+        }
     }
 
     /**
@@ -102,15 +122,18 @@ public class FishService {
             String error = FishValidator.validate(fish);
             if (error != null) {
                 ServerLogger.warn("新增鱼类校验失败 operator=" + operator + " 原因：" + error);
+                OperationLogService.log(operator, "ADD", fish == null ? null : fish.getId(), "FAILED");
                 return new Response<>(ServerConfig.BAD_REQUEST, error, null);
             }
             if (repository.existsById(fish.getId())) {
                 ServerLogger.warn("新增鱼类编号重复 operator=" + operator + " id=" + fish.getId());
+                OperationLogService.log(operator, "ADD", fish.getId(), "FAILED");
                 return new Response<>(ServerConfig.CONFLICT, "鱼类编号已存在", null);
             }
             repository.add(fish);
             fileService.markDirty();
             ServerLogger.info("新增鱼类成功 operator=" + operator + " id=" + fish.getId());
+            OperationLogService.log(operator, "ADD", fish.getId(), "SUCCESS");
             return new Response<>(SystemConstants.SUCCESS, "新增成功", new IdData(fish.getId()));
         }
     }
@@ -130,15 +153,18 @@ public class FishService {
             String error = FishValidator.validate(fish);
             if (error != null) {
                 ServerLogger.warn("修改鱼类校验失败 operator=" + operator + " 原因：" + error);
+                OperationLogService.log(operator, "UPDATE", fish == null ? null : fish.getId(), "FAILED");
                 return new Response<>(ServerConfig.BAD_REQUEST, error, null);
             }
             if (!repository.existsById(fish.getId())) {
                 ServerLogger.warn("修改鱼类资料不存在 operator=" + operator + " id=" + fish.getId());
+                OperationLogService.log(operator, "UPDATE", fish.getId(), "FAILED");
                 return new Response<>(ServerConfig.NOT_FOUND, "鱼类资料不存在", null);
             }
             repository.update(fish);
             fileService.markDirty();
             ServerLogger.info("修改鱼类成功 operator=" + operator + " id=" + fish.getId());
+            OperationLogService.log(operator, "UPDATE", fish.getId(), "SUCCESS");
             return new Response<>(SystemConstants.SUCCESS, "修改成功", new IdData(fish.getId()));
         }
     }
@@ -155,15 +181,18 @@ public class FishService {
         synchronized (repository) {
             if (id == null || id.trim().isEmpty()) {
                 ServerLogger.warn("删除鱼类编号为空 operator=" + operator);
+                OperationLogService.log(operator, "DELETE", null, "FAILED");
                 return new Response<>(ServerConfig.BAD_REQUEST, "鱼类编号不能为空", null);
             }
             id = id.trim();
             if (!repository.deleteById(id)) {
                 ServerLogger.warn("删除鱼类资料不存在 operator=" + operator + " id=" + id);
+                OperationLogService.log(operator, "DELETE", id, "FAILED");
                 return new Response<>(ServerConfig.NOT_FOUND, "鱼类资料不存在", null);
             }
             fileService.markDirty();
             ServerLogger.info("删除鱼类成功 operator=" + operator + " id=" + id);
+            OperationLogService.log(operator, "DELETE", id, "SUCCESS");
             return new Response<>(SystemConstants.SUCCESS, "删除成功", new IdData(id));
         }
     }

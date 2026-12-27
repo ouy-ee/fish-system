@@ -7,6 +7,7 @@ import com.fish.server.config.ServerConfig;
 import com.fish.server.repository.FileFormatException;
 import com.fish.server.repository.FishFileRepository;
 import com.fish.server.util.FileNameValidator;
+import com.fish.server.util.OperationLogService;
 import com.fish.server.util.ServerLogger;
 
 import java.io.IOException;
@@ -88,12 +89,14 @@ public class FileService {
         String error = FileNameValidator.validate(fileName);
         if (error != null) {
             ServerLogger.warn("打开文件请求参数错误 operator=" + operator + " 原因：" + error);
+            OperationLogService.log(operator, "OPEN", fileName, "FAILED");
             return new Response<>(ServerConfig.BAD_REQUEST, error, null);
         }
 
         Path target = dataDir.resolve(fileName);
         if (!Files.isRegularFile(target)) {
             ServerLogger.warn("打开文件不存在 operator=" + operator + " fileName=" + fileName);
+            OperationLogService.log(operator, "OPEN", fileName, "FAILED");
             return new Response<>(ServerConfig.NOT_FOUND, "文件不存在", null);
         }
 
@@ -105,13 +108,16 @@ public class FileService {
                 currentFileName = fileName;
                 dirty = false;
                 ServerLogger.info("打开文件成功 operator=" + operator + " fileName=" + fileName + " 共 " + loaded.size() + " 条");
+                OperationLogService.log(operator, "OPEN", fileName, "SUCCESS");
                 return new Response<>(SystemConstants.SUCCESS, "打开文件成功", new FileData(fileName, loaded.size()));
             } catch (FileFormatException e) {
                 // 格式错误：原工作数据保持不变，返回明确提示
                 ServerLogger.warn("打开文件格式错误 operator=" + operator + " fileName=" + fileName + " 异常：" + e.getMessage());
+                OperationLogService.log(operator, "OPEN", fileName, "FAILED");
                 return new Response<>(ServerConfig.BAD_REQUEST, "文件格式错误", null);
             } catch (IOException e) {
                 ServerLogger.error("打开文件失败 operator=" + operator + " fileName=" + fileName, e);
+                OperationLogService.log(operator, "OPEN", fileName, "FAILED");
                 return new Response<>(SystemConstants.ERROR, "文件读取失败", null);
             }
         }
@@ -125,6 +131,7 @@ public class FileService {
         String error = FileNameValidator.validate(fileName);
         if (error != null) {
             ServerLogger.warn("保存请求参数错误 operator=" + operator + " 原因：" + error);
+            OperationLogService.log(operator, "SAVE", fileName, "FAILED");
             return new Response<>(ServerConfig.BAD_REQUEST, error, null);
         }
 
@@ -136,10 +143,12 @@ public class FileService {
                 currentFileName = fileName;
                 dirty = false;
                 ServerLogger.info("保存成功 operator=" + operator + " fileName=" + fileName + " 共 " + snapshot.size() + " 条");
+                OperationLogService.log(operator, "SAVE", fileName, "SUCCESS");
                 return new Response<>(SystemConstants.SUCCESS, "保存成功", new FileData(fileName, snapshot.size()));
             } catch (IOException e) {
                 // 保存失败：保留原文件、内存数据和未保存标记
                 ServerLogger.error("保存失败 operator=" + operator + " fileName=" + fileName, e);
+                OperationLogService.log(operator, "SAVE", fileName, "FAILED");
                 return new Response<>(SystemConstants.ERROR, "保存失败", null);
             }
         }
@@ -153,6 +162,7 @@ public class FileService {
         String error = FileNameValidator.validate(fileName);
         if (error != null) {
             ServerLogger.warn("另存为请求参数错误 operator=" + operator + " 原因：" + error);
+            OperationLogService.log(operator, "SAVE_AS", fileName, "FAILED");
             return new Response<>(ServerConfig.BAD_REQUEST, error, null);
         }
 
@@ -161,6 +171,7 @@ public class FileService {
             // 覆盖当前工作文件需要二次确认，本阶段协议没有确认参数，直接拒绝
             if (fileName.equals(currentFileName)) {
                 ServerLogger.warn("另存为目标与当前工作文件相同 operator=" + operator + " fileName=" + fileName);
+                OperationLogService.log(operator, "SAVE_AS", fileName, "FAILED");
                 return new Response<>(ServerConfig.CONFLICT, "另存为目标与当前工作文件相同，请使用 SAVE", null);
             }
 
@@ -170,10 +181,12 @@ public class FileService {
                 currentFileName = fileName;
                 dirty = false;
                 ServerLogger.info("另存为成功 operator=" + operator + " fileName=" + fileName + " 共 " + snapshot.size() + " 条");
+                OperationLogService.log(operator, "SAVE_AS", fileName, "SUCCESS");
                 return new Response<>(SystemConstants.SUCCESS, "另存为成功", new FileData(fileName, snapshot.size()));
             } catch (IOException e) {
                 // 另存为失败：当前工作文件路径不变
                 ServerLogger.error("另存为失败 operator=" + operator + " fileName=" + fileName, e);
+                OperationLogService.log(operator, "SAVE_AS", fileName, "FAILED");
                 return new Response<>(SystemConstants.ERROR, "另存为失败", null);
             }
         }
@@ -190,9 +203,11 @@ public class FileService {
             try {
                 repository.writeFile(backupDir.resolve(fileName), snapshot);
                 ServerLogger.info("备份成功 operator=" + operator + " fileName=" + fileName + " 共 " + snapshot.size() + " 条");
+                OperationLogService.log(operator, "BACKUP", fileName, "SUCCESS");
                 return new Response<>(SystemConstants.SUCCESS, "备份成功", new BackupData(fileName));
             } catch (IOException e) {
                 ServerLogger.error("备份失败 operator=" + operator, e);
+                OperationLogService.log(operator, "BACKUP", fileName, "FAILED");
                 return new Response<>(SystemConstants.ERROR, "备份失败", null);
             }
         }
@@ -207,12 +222,14 @@ public class FileService {
         String error = FileNameValidator.validate(fileName);
         if (error != null) {
             ServerLogger.warn("恢复请求参数错误 operator=" + operator + " 原因：" + error);
+            OperationLogService.log(operator, "RESTORE", fileName, "FAILED");
             return new Response<>(ServerConfig.BAD_REQUEST, error, null);
         }
 
         Path target = backupDir.resolve(fileName);
         if (!Files.isRegularFile(target)) {
             ServerLogger.warn("备份文件不存在 operator=" + operator + " fileName=" + fileName);
+            OperationLogService.log(operator, "RESTORE", fileName, "FAILED");
             return new Response<>(ServerConfig.NOT_FOUND, "备份文件不存在", null);
         }
 
@@ -224,12 +241,15 @@ public class FileService {
                 dirty = true;
                 ServerLogger.info("恢复成功 operator=" + operator + " fileName=" + fileName + " 共 " + loaded.size()
                         + " 条，恢复结果尚未保存，请确认后执行 SAVE");
+                OperationLogService.log(operator, "RESTORE", fileName, "SUCCESS");
                 return new Response<>(SystemConstants.SUCCESS, "恢复成功", new FileData(fileName, loaded.size()));
             } catch (FileFormatException e) {
                 ServerLogger.warn("恢复文件格式错误 operator=" + operator + " fileName=" + fileName + " 异常：" + e.getMessage());
+                OperationLogService.log(operator, "RESTORE", fileName, "FAILED");
                 return new Response<>(ServerConfig.BAD_REQUEST, "文件格式错误", null);
             } catch (IOException e) {
                 ServerLogger.error("恢复失败 operator=" + operator + " fileName=" + fileName, e);
+                OperationLogService.log(operator, "RESTORE", fileName, "FAILED");
                 return new Response<>(SystemConstants.ERROR, "恢复失败", null);
             }
         }
