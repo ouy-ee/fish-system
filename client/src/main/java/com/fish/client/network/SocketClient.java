@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 负责客户端与服务端之间的 CONNECT 握手和 QUERY 查询。
+ * 负责客户端与服务端之间的 CONNECT 握手、QUERY 查询以及 ADD / UPDATE / DELETE 增删改。
  *
  * <p>网络 IO 由调用方放到后台线程执行；本类不触碰 Swing 组件。</p>
  */
@@ -116,6 +116,58 @@ public class SocketClient implements AutoCloseable {
         }
     }
 
+    /**
+     * 在已建立的 CONNECT 连接上发送 ADD / UPDATE / DELETE 请求并读取响应。
+     *
+     * <p>与 query 一致，使用 synchronized 保证同一 Socket 上一次只处理一个请求，避免响应串线。</p>
+     */
+    public synchronized MutationResult sendMutation(MessageType type, Map<String, Object> data) {
+        if (!isConnected() || reader == null || writer == null) {
+            return MutationResult.failure(FailureType.NOT_CONNECTED, "请先连接服务器");
+        }
+
+        Request request = new Request();
+        request.setType(type);
+        request.setData(data == null ? new LinkedHashMap<>() : new LinkedHashMap<>(data));
+
+        try {
+            writer.println(gson.toJson(request));
+            writer.flush();
+
+            String line = reader.readLine();
+            if (line == null || line.isBlank()) {
+                close();
+                return MutationResult.failure(FailureType.CONNECTION_FAILED, "与服务器的连接已断开，请重新连接");
+            }
+            return parseMutationResponse(line);
+        } catch (IOException e) {
+            close();
+            return MutationResult.failure(FailureType.CONNECTION_FAILED, "请求失败，与服务器的连接已断开：" + safeMessage(e));
+        } catch (RuntimeException e) {
+            close();
+            return MutationResult.failure(FailureType.SERVER_ERROR, "服务器返回数据格式错误");
+        }
+    }
+
+    private MutationResult parseMutationResponse(String line) {
+        JsonObject response = JsonParser.parseString(line).getAsJsonObject();
+        int code = response.has("code") && !response.get("code").isJsonNull()
+                ? response.get("code").getAsInt() : 500;
+        String message = response.has("message") && !response.get("message").isJsonNull()
+                ? response.get("message").getAsString() : "服务器未返回提示信息";
+
+        String id = null;
+        JsonElement dataElement = response.get("data");
+        if (dataElement != null && dataElement.isJsonObject()) {
+            id = getString(dataElement.getAsJsonObject(), "id", null);
+        }
+
+        if (code != 200) {
+            return MutationResult.failure(FailureType.SERVER_ERROR, message, code);
+        }
+        return MutationResult.success(message, id, code);
+    }
+
     private QueryResult parseQueryResponse(String line) {
         JsonObject response = JsonParser.parseString(line).getAsJsonObject();
         int code = response.has("code") && !response.get("code").isJsonNull()
@@ -200,6 +252,27 @@ public class SocketClient implements AutoCloseable {
         CONNECTION_FAILED,
         SERVER_ERROR,
         NOT_CONNECTED
+    }
+
+    /** ADD / UPDATE / DELETE 响应结果，id 为操作成功时服务器返回的目标鱼类编号。 */
+    public record MutationResult(
+            boolean success,
+            String message,
+            String id,
+            int code,
+            FailureType failureType) {
+
+        public static MutationResult success(String message, String id, int code) {
+            return new MutationResult(true, message, id, code, null);
+        }
+
+        public static MutationResult failure(FailureType type, String message) {
+            return failure(type, message, 500);
+        }
+
+        public static MutationResult failure(FailureType type, String message, int code) {
+            return new MutationResult(false, message, null, code, type);
+        }
     }
 
     /** QUERY 响应结果，fishList 为查询成功时返回的鱼类列表（空结果为空列表而非错误）。 */
