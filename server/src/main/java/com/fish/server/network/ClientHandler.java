@@ -1,10 +1,13 @@
 package com.fish.server.network;
 
 import com.fish.common.constant.SystemConstants;
+import com.fish.common.model.Fish;
+import com.fish.common.model.QueryCondition;
 import com.fish.common.protocol.MessageType;
 import com.fish.common.protocol.Request;
 import com.fish.common.protocol.Response;
 import com.fish.server.config.ServerConfig;
+import com.fish.server.service.FishService;
 import com.fish.server.util.ServerLogger;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -16,11 +19,13 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 客户端连接处理器，每个客户端连接对应一个线程。
- * 当前阶段只处理 CONNECT 握手：
- * 读取一行 JSON -> 解析 Request -> 校验 nickname -> 生成 clientId -> 返回响应。
+ * 当前阶段支持 CONNECT 握手和 QUERY 查询：
+ * 读取一行 JSON -> 解析 Request -> 按 type 分发 -> 返回响应。
  */
 public class ClientHandler implements Runnable {
 
@@ -28,9 +33,14 @@ public class ClientHandler implements Runnable {
     private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
     private final Socket socket;
+    private final FishService fishService;
 
-    public ClientHandler(Socket socket) {
+    /** 本连接 CONNECT 成功后分配的 clientId，未连接时为 null */
+    private String clientId;
+
+    public ClientHandler(Socket socket, FishService fishService) {
         this.socket = socket;
+        this.fishService = fishService;
     }
 
     /**
@@ -53,7 +63,6 @@ public class ClientHandler implements Runnable {
     public void run() {
         String address = socket.getRemoteSocketAddress() == null
                 ? "unknown" : socket.getRemoteSocketAddress().toString();
-        String clientId = null;
 
         try (socket;
              BufferedReader reader = new BufferedReader(
@@ -76,34 +85,20 @@ public class ClientHandler implements Runnable {
                     continue;
                 }
 
-                if (request == null || request.getType() != MessageType.CONNECT) {
-                    ServerLogger.warn("收到不支持的消息类型 address=" + address
-                            + " type=" + (request == null ? "null" : request.getType()));
-                    send(writer, new Response<>(ServerConfig.BAD_REQUEST, "当前阶段仅支持 CONNECT", null));
+                if (request == null || request.getType() == null) {
+                    ServerLogger.warn("请求缺少消息类型 address=" + address);
+                    send(writer, new Response<>(ServerConfig.BAD_REQUEST, "请求格式错误", null));
                     continue;
                 }
 
-                // 已连接成功的客户端不允许重复 CONNECT
-                if (clientId != null) {
-                    ServerLogger.warn("重复 CONNECT 请求 clientId=" + clientId + " address=" + address);
-                    send(writer, new Response<>(ServerConfig.BAD_REQUEST, "已连接，无需重复 CONNECT", null));
-                    continue;
+                switch (request.getType()) {
+                    case CONNECT -> handleConnect(request, writer, address);
+                    case QUERY -> handleQuery(request, writer, address);
+                    default -> {
+                        ServerLogger.warn("收到不支持的消息类型 address=" + address + " type=" + request.getType());
+                        send(writer, new Response<>(ServerConfig.BAD_REQUEST, "当前阶段仅支持 CONNECT 和 QUERY", null));
+                    }
                 }
-
-                // 读取 nickname 并校验：不能为空或只包含空白字符
-                String nickname = readNickname(request);
-                if (nickname == null) {
-                    ServerLogger.warn("客户端昵称为空 address=" + address);
-                    send(writer, new Response<>(ServerConfig.BAD_REQUEST, "昵称不能为空", null));
-                    continue;
-                }
-
-                // nickname 有效：生成 clientId 并注册在线客户端
-                clientId = ClientSessionManager.getInstance().register(writer);
-                ServerLogger.info("客户端连接成功 clientId=" + clientId + " address=" + address);
-
-                ConnectData data = new ConnectData(ServerConfig.SERVER_NAME, ServerConfig.SERVER_VERSION, clientId);
-                send(writer, new Response<>(SystemConstants.SUCCESS, "连接成功", data));
             }
 
             // readLine 返回 null：客户端正常关闭连接
@@ -118,6 +113,87 @@ public class ClientHandler implements Runnable {
             // 释放连接并从在线客户端列表移除
             ClientSessionManager.getInstance().remove(clientId);
         }
+    }
+
+    /**
+     * 处理 CONNECT 握手：校验 nickname -> 生成 clientId -> 注册在线客户端 -> 返回连接信息。
+     */
+    private void handleConnect(Request request, PrintWriter writer, String address) {
+        // 已连接成功的客户端不允许重复 CONNECT
+        if (clientId != null) {
+            ServerLogger.warn("重复 CONNECT 请求 clientId=" + clientId + " address=" + address);
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "已连接，无需重复 CONNECT", null));
+            return;
+        }
+
+        // 读取 nickname 并校验：不能为空或只包含空白字符
+        String nickname = readNickname(request);
+        if (nickname == null) {
+            ServerLogger.warn("客户端昵称为空 address=" + address);
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "昵称不能为空", null));
+            return;
+        }
+
+        // nickname 有效：生成 clientId 并注册在线客户端
+        clientId = ClientSessionManager.getInstance().register(writer);
+        ServerLogger.info("客户端连接成功 clientId=" + clientId + " address=" + address);
+
+        ConnectData data = new ConnectData(ServerConfig.SERVER_NAME, ServerConfig.SERVER_VERSION, clientId);
+        send(writer, new Response<>(SystemConstants.SUCCESS, "连接成功", data));
+    }
+
+    /**
+     * 处理 QUERY 查询：解析查询条件 -> 调用 FishService -> 返回 Response<List<Fish>>。
+     */
+    private void handleQuery(Request request, PrintWriter writer, String address) {
+        // 解析 keyword、family、habitat、sortField、sortOrder
+        QueryCondition condition = parseQueryCondition(request.getData());
+
+        List<Fish> result;
+        try {
+            result = fishService.query(condition);
+        } catch (IllegalArgumentException e) {
+            // 查询参数错误，返回 400，不向客户端发送堆栈
+            ServerLogger.warn("查询参数错误 address=" + address + " 异常：" + e.getMessage());
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "查询参数错误", null));
+            return;
+        } catch (Exception e) {
+            // 查询服务器内部异常只写日志，不向客户端发送堆栈
+            ServerLogger.error("查询服务器异常 address=" + address, e);
+            send(writer, new Response<>(SystemConstants.ERROR, "查询失败", null));
+            return;
+        }
+
+        if (result.isEmpty()) {
+            ServerLogger.info("查询无结果 address=" + address);
+            send(writer, new Response<>(SystemConstants.SUCCESS, "没有符合条件的记录", result));
+        } else {
+            ServerLogger.info("查询成功 address=" + address + " 返回 " + result.size() + " 条");
+            send(writer, new Response<>(SystemConstants.SUCCESS, "查询成功", result));
+        }
+    }
+
+    /**
+     * 从请求 data 中解析查询条件，缺失的字段按空字符串处理（表示不限制）。
+     */
+    private QueryCondition parseQueryCondition(Map<String, Object> data) {
+        QueryCondition condition = new QueryCondition();
+        if (data != null) {
+            condition.setKeyword(getString(data, "keyword"));
+            condition.setFamily(getString(data, "family"));
+            condition.setHabitat(getString(data, "habitat"));
+            condition.setSortField(getString(data, "sortField"));
+            condition.setSortOrder(getString(data, "sortOrder"));
+        }
+        return condition;
+    }
+
+    /**
+     * 从 data 中读取字符串字段，缺失或为 null 时返回空字符串。
+     */
+    private String getString(Map<String, Object> data, String key) {
+        Object value = data.get(key);
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     /**
