@@ -7,16 +7,19 @@ import com.fish.common.protocol.MessageType;
 import com.fish.common.protocol.Request;
 import com.fish.common.protocol.Response;
 import com.fish.server.config.ServerConfig;
+import com.fish.server.service.FileService;
 import com.fish.server.service.FishService;
 import com.fish.server.util.ServerLogger;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.reflect.TypeToken;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.lang.reflect.Type;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -24,7 +27,8 @@ import java.util.Map;
 
 /**
  * 客户端连接处理器，每个客户端连接对应一个线程。
- * 当前阶段支持 CONNECT 握手和 QUERY 查询：
+ * 支持 CONNECT 握手、QUERY/REFRESH 查询以及 ADD、UPDATE、DELETE 增删改，
+ * 支持 OPEN、SAVE、SAVE_AS、BACKUP、RESTORE、EXPORT 文件操作：
  * 读取一行 JSON -> 解析 Request -> 按 type 分发 -> 返回响应。
  */
 public class ClientHandler implements Runnable {
@@ -34,13 +38,15 @@ public class ClientHandler implements Runnable {
 
     private final Socket socket;
     private final FishService fishService;
+    private final FileService fileService;
 
     /** 本连接 CONNECT 成功后分配的 clientId，未连接时为 null */
     private String clientId;
 
-    public ClientHandler(Socket socket, FishService fishService) {
+    public ClientHandler(Socket socket, FishService fishService, FileService fileService) {
         this.socket = socket;
         this.fishService = fishService;
+        this.fileService = fileService;
     }
 
     /**
@@ -98,9 +104,16 @@ public class ClientHandler implements Runnable {
                         case ADD -> handleAdd(request, writer, address);
                         case UPDATE -> handleUpdate(request, writer, address);
                         case DELETE -> handleDelete(request, writer, address);
+                        case OPEN -> handleOpen(request, writer, address);
+                        case SAVE -> handleSave(request, writer, address);
+                        case SAVE_AS -> handleSaveAs(request, writer, address);
+                        case BACKUP -> handleBackup(request, writer, address);
+                        case RESTORE -> handleRestore(request, writer, address);
+                        case EXPORT -> handleExport(request, writer, address);
+                        case REFRESH -> handleRefresh(request, writer, address);
                         default -> {
                             ServerLogger.warn("收到不支持的消息类型 address=" + address + " type=" + request.getType());
-                            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "当前阶段仅支持 CONNECT、QUERY、ADD、UPDATE 和 DELETE", null));
+                            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "不支持的消息类型：" + request.getType(), null));
                         }
                     }
                 } catch (Exception e) {
@@ -221,6 +234,74 @@ public class ClientHandler implements Runnable {
     }
 
     /**
+     * 处理 OPEN 打开：解析 data.fileName -> 调用 FileService.open -> 返回统一响应。
+     * 文件名和文件内容都由 FileService 校验，读取失败时服务器工作数据保持不变。
+     */
+    private void handleOpen(Request request, PrintWriter writer, String address) {
+        String fileName = getString(request.getData(), "fileName");
+        send(writer, fileService.open(fileName, clientId));
+    }
+
+    /**
+     * 处理 SAVE 保存：解析 data.fileName -> 调用 FileService.save -> 返回统一响应。
+     */
+    private void handleSave(Request request, PrintWriter writer, String address) {
+        String fileName = getString(request.getData(), "fileName");
+        send(writer, fileService.save(fileName, clientId));
+    }
+
+    /**
+     * 处理 SAVE_AS 另存为：解析 data.fileName -> 调用 FileService.saveAs -> 返回统一响应。
+     */
+    private void handleSaveAs(Request request, PrintWriter writer, String address) {
+        String fileName = getString(request.getData(), "fileName");
+        send(writer, fileService.saveAs(fileName, clientId));
+    }
+
+    /**
+     * 处理 BACKUP 备份：无参数，直接调用 FileService.backup -> 返回统一响应。
+     */
+    private void handleBackup(Request request, PrintWriter writer, String address) {
+        send(writer, fileService.backup(clientId));
+    }
+
+    /**
+     * 处理 RESTORE 恢复：解析 data.fileName -> 调用 FileService.restore -> 返回统一响应。
+     * 备份文件校验失败时服务器工作数据保持不变。
+     */
+    private void handleRestore(Request request, PrintWriter writer, String address) {
+        String fileName = getString(request.getData(), "fileName");
+        send(writer, fileService.restore(fileName, clientId));
+    }
+
+    /**
+     * 处理 EXPORT 导出：解析 data.scope、data.fileName、data.fishList -> 调用 FileService.export。
+     * fishList 只对 CURRENT_RESULT 有意义，由客户端提供当前查询结果。
+     */
+    private void handleExport(Request request, PrintWriter writer, String address) {
+        String scope = getString(request.getData(), "scope");
+        String fileName = getString(request.getData(), "fileName");
+        List<Fish> fishList;
+        try {
+            fishList = parseFishList(request.getData());
+        } catch (Exception e) {
+            ServerLogger.warn("导出请求鱼类列表解析失败 address=" + address + " 异常：" + e.getMessage());
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "导出数据格式错误", null));
+            return;
+        }
+        send(writer, fileService.export(scope, fileName, fishList, clientId));
+    }
+
+    /**
+     * 处理 REFRESH 刷新：返回服务器当前全部数据，供其他客户端获取最新数据。
+     */
+    private void handleRefresh(Request request, PrintWriter writer, String address) {
+        List<Fish> fishes = fishService.findAll();
+        ServerLogger.info("刷新成功 address=" + address + " 返回 " + fishes.size() + " 条");
+        send(writer, new Response<>(SystemConstants.SUCCESS, "刷新成功", fishes));
+    }
+
+    /**
      * 从请求 data 中解析 fish 字段。
      * fish 缺失时返回 null；字段格式非法（例如体长不是数字）时抛出异常。
      */
@@ -229,6 +310,18 @@ public class ClientHandler implements Runnable {
             return null;
         }
         return GSON.fromJson(GSON.toJson(data.get("fish")), Fish.class);
+    }
+
+    /**
+     * 从请求 data 中解析 fishList 字段。
+     * fishList 缺失时返回 null；字段格式非法时抛出异常。
+     */
+    private List<Fish> parseFishList(Map<String, Object> data) {
+        if (data == null || data.get("fishList") == null) {
+            return null;
+        }
+        Type listType = new TypeToken<List<Fish>>() {}.getType();
+        return GSON.fromJson(GSON.toJson(data.get("fishList")), listType);
     }
 
     /**

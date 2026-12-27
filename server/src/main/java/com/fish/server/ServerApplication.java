@@ -3,6 +3,7 @@ package com.fish.server;
 import com.fish.server.config.ServerConfig;
 import com.fish.server.network.ClientHandler;
 import com.fish.server.repository.FishFileRepository;
+import com.fish.server.service.FileService;
 import com.fish.server.service.FishService;
 import com.fish.server.util.ServerLogger;
 
@@ -22,8 +23,18 @@ public class ServerApplication {
         // 1. 创建 logs 目录并启动日志系统
         ServerLogger.init();
 
-        // 2. 加载鱼类数据，全部读取成功后才替换服务器当前资料
-        FishService fishService = new FishService(new FishFileRepository());
+        // 2. 创建 data、backup、export 目录
+        FishFileRepository repository = new FishFileRepository();
+        FileService fileService = new FileService(repository);
+        try {
+            fileService.init();
+        } catch (IOException e) {
+            ServerLogger.error("数据目录创建失败", e);
+            return;
+        }
+
+        // 3. 加载鱼类数据，全部读取成功后才替换服务器当前资料
+        FishService fishService = new FishService(repository, fileService);
         try {
             fishService.init();
             ServerLogger.info("鱼类数据加载成功，共 " + fishService.findAll().size() + " 条");
@@ -33,7 +44,7 @@ public class ServerApplication {
             return;
         }
 
-        // 3. 创建 ServerSocket，监听默认端口
+        // 4. 创建 ServerSocket，监听默认端口
         ServerSocket serverSocket;
         try {
             serverSocket = new ServerSocket(ServerConfig.DEFAULT_PORT);
@@ -46,11 +57,11 @@ public class ServerApplication {
         ServerLogger.info("服务器已启动，端口：" + ServerConfig.DEFAULT_PORT);
         ServerLogger.info("等待客户端连接...");
 
-        // 4. 循环等待客户端连接，服务器异常时记录日志，不直接结束程序
+        // 5. 循环等待客户端连接，服务器异常时记录日志，不直接结束程序
         while (true) {
             try {
                 Socket socket = serverSocket.accept();
-                ClientHandler handler = new ClientHandler(socket, fishService);
+                ClientHandler handler = new ClientHandler(socket, fishService, fileService);
                 new Thread(handler, "client-handler-" + socket.getPort()).start();
             } catch (IOException e) {
                 ServerLogger.error("等待客户端连接异常", e);
@@ -65,3 +76,4 @@ public class ServerApplication {
         }
     }
 }
+
