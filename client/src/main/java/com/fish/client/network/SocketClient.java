@@ -1,21 +1,25 @@
 package com.fish.client.network;
 
+import com.fish.common.model.Fish;
 import com.fish.common.protocol.MessageType;
 import com.fish.common.protocol.Request;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.reflect.TypeToken;
 
 import java.io.*;
 import java.net.ConnectException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * 负责客户端与服务端之间的一次 CONNECT 握手。
+ * 负责客户端与服务端之间的 CONNECT 握手和 QUERY 查询。
  *
  * <p>网络 IO 由调用方放到后台线程执行；本类不触碰 Swing 组件。</p>
  */
@@ -77,6 +81,58 @@ public class SocketClient implements AutoCloseable {
             close();
             return ConnectResult.failure(FailureType.SERVER_ERROR, "服务器返回数据格式错误");
         }
+    }
+
+    /**
+     * 在已建立的 CONNECT 连接上发送 QUERY 请求并读取鱼类列表。
+     *
+     * <p>使用 synchronized 保证同一 Socket 上一次只处理一个请求，避免响应串线。</p>
+     */
+    public synchronized QueryResult query(Map<String, Object> condition) {
+        if (!isConnected() || reader == null || writer == null) {
+            return QueryResult.failure(FailureType.NOT_CONNECTED, "请先连接服务器");
+        }
+
+        Request request = new Request();
+        request.setType(MessageType.QUERY);
+        request.setData(condition == null ? new LinkedHashMap<>() : new LinkedHashMap<>(condition));
+
+        try {
+            writer.println(gson.toJson(request));
+            writer.flush();
+
+            String line = reader.readLine();
+            if (line == null || line.isBlank()) {
+                close();
+                return QueryResult.failure(FailureType.CONNECTION_FAILED, "与服务器的连接已断开，请重新连接");
+            }
+            return parseQueryResponse(line);
+        } catch (IOException e) {
+            close();
+            return QueryResult.failure(FailureType.CONNECTION_FAILED, "查询失败，与服务器的连接已断开：" + safeMessage(e));
+        } catch (RuntimeException e) {
+            close();
+            return QueryResult.failure(FailureType.SERVER_ERROR, "服务器返回数据格式错误");
+        }
+    }
+
+    private QueryResult parseQueryResponse(String line) {
+        JsonObject response = JsonParser.parseString(line).getAsJsonObject();
+        int code = response.has("code") && !response.get("code").isJsonNull()
+                ? response.get("code").getAsInt() : 500;
+        String message = response.has("message") && !response.get("message").isJsonNull()
+                ? response.get("message").getAsString() : "服务器未返回提示信息";
+
+        if (code != 200) {
+            return QueryResult.failure(FailureType.SERVER_ERROR, message, code);
+        }
+
+        JsonElement dataElement = response.get("data");
+        if (dataElement == null || !dataElement.isJsonArray()) {
+            return QueryResult.failure(FailureType.SERVER_ERROR, "服务器返回数据格式错误", code);
+        }
+        List<Fish> fishList = gson.fromJson(dataElement, new TypeToken<List<Fish>>() {}.getType());
+        return QueryResult.success(message, fishList == null ? Collections.emptyList() : fishList, code);
     }
 
     private ConnectResult parseResponse(String line) {
@@ -142,7 +198,29 @@ public class SocketClient implements AutoCloseable {
     public enum FailureType {
         SERVER_UNAVAILABLE,
         CONNECTION_FAILED,
-        SERVER_ERROR
+        SERVER_ERROR,
+        NOT_CONNECTED
+    }
+
+    /** QUERY 响应结果，fishList 为查询成功时返回的鱼类列表（空结果为空列表而非错误）。 */
+    public record QueryResult(
+            boolean success,
+            String message,
+            List<Fish> fishList,
+            int code,
+            FailureType failureType) {
+
+        public static QueryResult success(String message, List<Fish> fishList, int code) {
+            return new QueryResult(true, message, fishList, code, null);
+        }
+
+        public static QueryResult failure(FailureType type, String message) {
+            return failure(type, message, 500);
+        }
+
+        public static QueryResult failure(FailureType type, String message, int code) {
+            return new QueryResult(false, message, Collections.emptyList(), code, type);
+        }
     }
 
     public record ConnectResult(

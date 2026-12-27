@@ -1,15 +1,15 @@
 package com.fish.client.ui;
 
 import com.fish.client.network.SocketClient;
+import com.fish.client.ui.panel.FishQueryPanel;
 import com.fish.client.util.DialogUtil;
 
 import javax.swing.*;
 import java.awt.*;
-//窗口事件
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
-/** CONNECT 阶段的客户端主界面。 */
+/** 客户端主界面：上方为连接控制区，下方为鱼类查询区。 */
 public class MainFrame extends JFrame {
 
     private final JTextField nicknameField = new JTextField(20);
@@ -17,15 +17,15 @@ public class MainFrame extends JFrame {
     private final JLabel connectionStatusLabel = new JLabel("未连接");
     private final JLabel serverNameLabel = new JLabel("-");
     private final JLabel serverVersionLabel = new JLabel("-");
-    //序列化
+    private final FishQueryPanel queryPanel = new FishQueryPanel(this::getSocketClient);
+
     private transient SocketClient socketClient;
 
     public MainFrame() {
         super("海洋鱼类信息管理系统");
-//       如果后面程序开多个窗口，EXIT_ON_CLOSE 点任意一个窗口的叉都会直接退出整个程序
         setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        setSize(720, 420);
-//        置中于屏幕中央
+        setSize(940, 700);
+        setMinimumSize(new Dimension(820, 600));
         setLocationRelativeTo(null);
         setContentPane(createContentPane());
         connectButton.addActionListener(event -> connectToServer());
@@ -38,22 +38,29 @@ public class MainFrame extends JFrame {
             }
         });
     }
-//    通过将组件创建和布局逻辑与主窗口设置分离，保持界面初始化的简洁
+
     private JPanel createContentPane() {
-        JPanel root = new JPanel(new BorderLayout(16, 16));
-        root.setBorder(BorderFactory.createEmptyBorder(22, 26, 22, 26));
-        root.add(createTitlePanel(), BorderLayout.NORTH);
-        root.add(createConnectionPanel(), BorderLayout.CENTER);
-        root.add(createStatusPanel(), BorderLayout.SOUTH);
+        JPanel root = new JPanel(new BorderLayout(12, 12));
+        root.setBorder(BorderFactory.createEmptyBorder(16, 22, 16, 22));
+        root.add(createHeaderPanel(), BorderLayout.NORTH);
+        root.add(queryPanel, BorderLayout.CENTER);
         return root;
+    }
+
+    private JPanel createHeaderPanel() {
+        JPanel panel = new JPanel(new BorderLayout(8, 10));
+        panel.add(createTitlePanel(), BorderLayout.NORTH);
+        panel.add(createConnectionPanel(), BorderLayout.CENTER);
+        panel.add(createStatusPanel(), BorderLayout.SOUTH);
+        return panel;
     }
 
     private JPanel createTitlePanel() {
         JPanel panel = new JPanel(new BorderLayout());
         JLabel title = new JLabel("海洋鱼类信息管理系统");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 25f));
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 23f));
         title.setForeground(new java.awt.Color(24, 78, 119));
-        JLabel subtitle = new JLabel("客户端连接控制台");
+        JLabel subtitle = new JLabel("客户端连接与鱼类资料查询");
         subtitle.setForeground(new java.awt.Color(95, 99, 104));
         panel.add(title, BorderLayout.NORTH);
         panel.add(subtitle, BorderLayout.SOUTH);
@@ -64,9 +71,9 @@ public class MainFrame extends JFrame {
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(new java.awt.Color(218, 225, 232)),
-                BorderFactory.createEmptyBorder(28, 30, 28, 30)));
+                BorderFactory.createEmptyBorder(14, 20, 14, 20)));
         GridBagConstraints constraints = new GridBagConstraints();
-        constraints.insets = new Insets(10, 10, 10, 10);
+        constraints.insets = new Insets(6, 10, 6, 10);
         constraints.anchor = GridBagConstraints.WEST;
 
         constraints.gridx = 0;
@@ -92,7 +99,6 @@ public class MainFrame extends JFrame {
 
     private JPanel createStatusPanel() {
         JPanel panel = new JPanel(new GridLayout(1, 3, 12, 0));
-        panel.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
         panel.add(createStatusCard("连接状态", connectionStatusLabel));
         panel.add(createStatusCard("服务器名称", serverNameLabel));
         panel.add(createStatusCard("服务器版本", serverVersionLabel));
@@ -103,7 +109,7 @@ public class MainFrame extends JFrame {
         JPanel card = new JPanel(new BorderLayout(5, 5));
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(new java.awt.Color(218, 225, 232)),
-                BorderFactory.createEmptyBorder(9, 12, 9, 12)));
+                BorderFactory.createEmptyBorder(8, 12, 8, 12)));
         JLabel titleLabel = new JLabel(title);
         titleLabel.setForeground(new java.awt.Color(95, 99, 104));
         valueLabel.setHorizontalAlignment(SwingConstants.LEFT);
@@ -133,7 +139,7 @@ public class MainFrame extends JFrame {
                         SocketClient.FailureType.CONNECTION_FAILED, "连接失败");
             }
             SocketClient.ConnectResult finalResult = result;
-            javax.swing.SwingUtilities.invokeLater(() -> applyConnectionResult(candidate, finalResult));
+            SwingUtilities.invokeLater(() -> applyConnectionResult(candidate, finalResult));
         }, "fish-connect-thread");
         connectionThread.setDaemon(true);
         connectionThread.start();
@@ -151,6 +157,7 @@ public class MainFrame extends JFrame {
             serverVersionLabel.setText(result.serverVersion());
             connectButton.setText("重新连接");
             connectButton.setEnabled(true);
+            queryPanel.setConnected(true);
             DialogUtil.showConnectionSuccess(this);
             return;
         }
@@ -161,6 +168,7 @@ public class MainFrame extends JFrame {
         serverNameLabel.setText("-");
         serverVersionLabel.setText("-");
         connectButton.setEnabled(true);
+        queryPanel.setConnected(false);
         if (result.failureType() == SocketClient.FailureType.SERVER_UNAVAILABLE) {
             DialogUtil.showServerUnavailable(this);
         } else if (result.failureType() == SocketClient.FailureType.SERVER_ERROR) {
@@ -168,6 +176,10 @@ public class MainFrame extends JFrame {
         } else {
             DialogUtil.showConnectionFailed(this, result.message());
         }
+    }
+
+    private SocketClient getSocketClient() {
+        return socketClient;
     }
 
     public JTextField getNicknameField() {
@@ -188,5 +200,9 @@ public class MainFrame extends JFrame {
 
     public JLabel getServerVersionLabel() {
         return serverVersionLabel;
+    }
+
+    public FishQueryPanel getQueryPanel() {
+        return queryPanel;
     }
 }
