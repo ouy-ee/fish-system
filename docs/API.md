@@ -359,41 +359,125 @@
 
 ## 13. EXPORT，导出数据
 
-客户端请求：
+本接口需要 ADMIN 权限，请求 data 中必须携带当前有效 `sessionId`。未登录或会话失效返回 401，USER 调用返回 403。
+
+客户端请求导出当前查询结果：
 
 ~~~json
 {
   "type": "EXPORT",
   "data": {
+    "sessionId": "S002",
     "scope": "CURRENT_RESULT",
-    "fileName": "fish_export.txt",
-    "fishList": []
+    "fileName": "fish_query_result.txt",
+    "fishList": [
+      {
+        "id": "F0002",
+        "nameCn": "真鲷",
+        "scientificName": "Pagrus major",
+        "family": "鲷科",
+        "habitat": "礁区",
+        "maxLengthCm": 100.0,
+        "sourceRef": "https://example.com",
+        "description": "鱼类描述"
+      }
+    ]
   }
 }
 ~~~
 
-scope 取值：
+客户端请求导出全部资料：
+
+~~~json
+{
+  "type": "EXPORT",
+  "data": {
+    "sessionId": "S002",
+    "scope": "ALL_DATA",
+    "fileName": "fish_all.txt"
+  }
+}
+~~~
+
+`scope` 取值：
 
 | 值 | 含义 |
 |---|---|
-| CURRENT_RESULT | 当前查询结果 |
-| ALL_DATA | 服务器全部资料 |
+| `CURRENT_RESULT` | 当前查询结果，由请求中的 `fishList` 提供 |
+| `ALL_DATA` | 服务器全部资料，使用服务器当前完整工作数据 |
 
-服务器成功响应：
+成功响应：
 
 ~~~json
 {
   "code": 200,
   "message": "导出成功",
   "data": {
+    "scope": "CURRENT_RESULT",
     "fileName": "fish_query_result.txt",
-    "recordCount": 3
+    "recordCount": 2,
+    "relativePath": "data/export/fish_query_result.txt"
   }
 }
 ~~~
 
-导出当前结果不能覆盖正在编辑的主数据文件；导出文件统一保存到 `data/export/`；
-导出成功后不清除未保存状态。
+导出全部资料成功响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "导出成功",
+  "data": {
+    "scope": "ALL_DATA",
+    "fileName": "fish_all.txt",
+    "recordCount": 10,
+    "relativePath": "data/export/fish_all.txt"
+  }
+}
+~~~
+
+参数错误响应：
+
+~~~json
+{
+  "code": 400,
+  "message": "文件名不能包含路径分隔符",
+  "data": null
+}
+~~~
+
+当前查询结果为空时：
+
+~~~json
+{
+  "code": 400,
+  "message": "当前查询结果为空，请先查询再导出",
+  "data": null
+}
+~~~
+
+文件写入失败响应：
+
+~~~json
+{
+  "code": 500,
+  "message": "导出失败：文件写入失败",
+  "data": null
+}
+~~~
+
+处理规则：
+
+- 需要 ADMIN 权限，请求 data 必须携带有效 `sessionId`
+- `scope` 只允许 `CURRENT_RESULT` 或 `ALL_DATA`
+- `CURRENT_RESULT` 使用请求中的 `fishList`；空列表返回 400“当前查询结果为空，请先查询再导出”
+- `ALL_DATA` 使用服务器当前完整工作数据
+- 导出文件统一保存到 `data/export/`
+- 导出文件不能覆盖 `data/fish_real.txt`，即使 `fileName` 传 `fish_real.txt` 也只写入 `data/export/fish_real.txt`
+- 文件名不能包含 `/`、`\`、`..` 等路径穿越字符
+- 导出文件使用 UTF-8 编码，保持标准八列格式
+- 导出成功后不清除未保存状态
+- 无论成功、参数错误还是写入失败，服务器都必须返回完整 JSON 并 flush，不能无响应
 
 ## 14. REFRESH，刷新服务器数据
 
