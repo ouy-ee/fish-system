@@ -10,6 +10,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -118,6 +119,16 @@ public class FishQueryPanel extends JPanel {
     /** 连接状态变化时更新列表面板提示；各按钮保持可点击以便提示“请先连接服务器”。 */
     public void setConnected(boolean connected) {
         listPanel.setConnected(connected);
+    }
+
+    /** 设置 sessionId 提供者，由列表面板在增删改请求中携带。 */
+    public void setSessionIdSupplier(Supplier<String> sessionIdSupplier) {
+        listPanel.setSessionIdSupplier(sessionIdSupplier);
+    }
+
+    /** 按角色权限控制增删改按钮显示状态（不代替服务端权限校验）。 */
+    public void setPermissionPredicate(Predicate<String> permissionPredicate) {
+        listPanel.setPermissionPredicate(permissionPredicate);
     }
 
     /** 按当前查询条件重新向服务器查询，用于文件操作后刷新列表。 */

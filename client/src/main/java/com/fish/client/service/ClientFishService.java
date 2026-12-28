@@ -14,20 +14,30 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * 客户端鱼类业务服务：负责按 docs/API.md 组装 QUERY / ADD / UPDATE / DELETE 请求并解析结果。
  *
- * <p>请求组装和字段校验集中在服务层，界面类不直接拼接 JSON，也不重新定义 Fish 或协议类。</p>
+ * <p>请求组装和字段校验集中在服务层，界面类不直接拼接 JSON，也不重新定义 Fish 或协议类。
+ * ADD / UPDATE / DELETE 为受权限保护接口，data 中携带当前登录会话的 sessionId，
+ * 由服务器校验会话和角色权限。</p>
  */
 public class ClientFishService {
 
     private static final Gson GSON = new Gson();
 
     private final SocketClient socketClient;
+    private final Supplier<String> sessionIdSupplier;
 
     public ClientFishService(SocketClient socketClient) {
+        this(socketClient, () -> "");
+    }
+
+    /** 使用动态 sessionId 提供者构造，保证权限请求始终携带最新会话编号。 */
+    public ClientFishService(SocketClient socketClient, Supplier<String> sessionIdSupplier) {
         this.socketClient = socketClient;
+        this.sessionIdSupplier = sessionIdSupplier == null ? () -> "" : sessionIdSupplier;
     }
 
     /**
@@ -183,7 +193,10 @@ public class ClientFishService {
         if (socketClient == null || !socketClient.isConnected()) {
             throw new CrudException(0, "请先连接服务器");
         }
-        SocketClient.MutationResult result = socketClient.sendMutation(type, data);
+        Map<String, Object> payload = new LinkedHashMap<>(data);
+        String sessionId = sessionIdSupplier.get();
+        payload.put("sessionId", sessionId == null ? "" : sessionId.trim());
+        SocketClient.MutationResult result = socketClient.sendMutation(type, payload);
         if (result.success()) {
             return;
         }

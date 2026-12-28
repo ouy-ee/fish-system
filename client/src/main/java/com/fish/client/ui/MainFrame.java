@@ -1,8 +1,10 @@
 package com.fish.client.ui;
 
+import com.fish.client.auth.SessionContext;
 import com.fish.client.model.FishDetail;
 import com.fish.client.network.ServerMessageListener;
 import com.fish.client.network.SocketClient;
+import com.fish.client.service.AuthClientService;
 import com.fish.client.service.ClientFishService;
 import com.fish.client.ui.menu.FileMenuBar;
 import com.fish.client.ui.panel.AnnotationPanel;
@@ -11,6 +13,7 @@ import com.fish.client.ui.panel.ComparePanel;
 import com.fish.client.ui.panel.FishDetailPanel;
 import com.fish.client.ui.panel.FishQueryPanel;
 import com.fish.client.util.DialogUtil;
+import com.fish.client.util.PermissionViewUtil;
 import com.fish.common.model.Fish;
 
 import java.util.List;
@@ -21,74 +24,95 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
 /**
- * 客户端主界面：上方为连接控制区，中部以标签页组织鱼类列表/聊天/详情/批注/对比，顶部为文件管理菜单。
+ * 客户端主界面：顶部为用户信息与文件管理菜单，中部以标签页组织鱼类列表/聊天/详情/批注/对比，
+ * 管理员额外显示服务器日志标签页。
  *
- * <p>连接成功后注册服务器消息监听器以接收聊天广播与断线通知；刷新按钮通过后台线程发送
- * REFRESH 获取服务器最新完整数据，并在 EDT 更新表格与对比下拉框。</p>
+ * <p>连接与登录由 {@link LoginFrame} 完成后传入 {@link SessionContext} 与已连接的
+ * {@link SocketClient}。需要权限的请求通过 sessionId 由服务器校验；界面按角色显示/禁用
+ * 菜单和按钮仅用于改善体验，不能代替服务器端权限判断。</p>
  */
 public class MainFrame extends JFrame {
 
-    private final JTextField nicknameField = new JTextField(20);
-    private final JButton connectButton = new JButton("连接服务器");
+    private final SessionContext session;
+    private final SocketClient socketClient;
+    private final String connectedNickname;
+
     private final JButton refreshButton = new JButton("刷新");
-    private final JLabel connectionStatusLabel = new JLabel("未连接");
+    private final JLabel connectionStatusLabel = new JLabel("已连接");
     private final JLabel serverNameLabel = new JLabel("-");
     private final JLabel serverVersionLabel = new JLabel("-");
     private final JLabel fileStatusLabel = new JLabel(FileMenuBar.FileState.SAVED.label());
 
-    private final FishQueryPanel queryPanel = new FishQueryPanel(this::getSocketClient, this::markUnsaved);
-    private final ChatPanel chatPanel = new ChatPanel(this::getSocketClient, this::getConnectedNickname);
+    private final UserInfoPanel userInfoPanel;
+    private final FishQueryPanel queryPanel;
+    private final ChatPanel chatPanel;
     private final FishDetailPanel detailPanel = new FishDetailPanel();
-    private final AnnotationPanel annotationPanel =
-            new AnnotationPanel(this::getSocketClient, this::getConnectedNickname);
-    private final ComparePanel comparePanel = new ComparePanel(this::getSocketClient);
+    private final AnnotationPanel annotationPanel;
+    private final ComparePanel comparePanel;
+    private final AdminLogPanel adminLogPanel;
     private final JTabbedPane tabbedPane = new JTabbedPane();
 
-    private final FileMenuBar fileMenuBar = new FileMenuBar(new FileMenuBar.Context() {
-        @Override
-        public SocketClient getSocketClient() {
-            return MainFrame.this.getSocketClient();
-        }
+    private final FileMenuBar fileMenuBar;
 
-        @Override
-        public List<Fish> getCurrentResult() {
-            return queryPanel.getTableModel().getFishList();
-        }
-
-        @Override
-        public Component getDialogParent() {
-            return MainFrame.this;
-        }
-
-        @Override
-        public void setFileStatusText(String text) {
-            fileStatusLabel.setText(text == null ? "" : text);
-        }
-
-        @Override
-        public void refreshAfterFileOperation() {
-            queryPanel.refresh();
-        }
-    });
-
-    private final ServerMessageListener chatListener = chatPanel.createMessageListener();
+    private final ServerMessageListener chatListener;
     private final ServerMessageListener connectionListener = new ServerMessageListener() {
         @Override
         public void onConnectionLost(String reason) {
             SwingUtilities.invokeLater(() -> {
-                markDisconnected();
                 DialogUtil.showConnectionFailed(MainFrame.this,
-                        reason == null || reason.isBlank() ? "与服务器的连接已断开" : reason);
+                        reason == null || reason.isBlank() ? "与服务器的连接已断开，请重新登录" : reason);
+                returnToLogin();
             });
         }
     };
 
-    private transient SocketClient socketClient;
-    /** CONNECT 登记的昵称，聊天与批注以此为准，避免昵称输入框事后修改造成身份不一致。 */
-    private volatile String connectedNickname = "";
-
-    public MainFrame() {
+    /** 主界面构造函数：由登录成功后传入会话、连接与 CONNECT 握手结果。 */
+    public MainFrame(SessionContext session, SocketClient socketClient,
+                     SocketClient.ConnectResult connectResult, String connectNickname) {
         super("海洋鱼类信息管理系统");
+        this.session = session == null ? new SessionContext() : session;
+        this.socketClient = socketClient;
+        this.connectedNickname = connectNickname == null || connectNickname.isBlank()
+                ? this.session.getUsername() : connectNickname.trim();
+
+        this.userInfoPanel = new UserInfoPanel(this.session, this::logout);
+        this.queryPanel = new FishQueryPanel(this::getSocketClient, this::markUnsaved);
+        this.queryPanel.setSessionIdSupplier(this.session::getSessionId);
+        this.chatPanel = new ChatPanel(this::getSocketClient, this::getConnectedNickname);
+        this.annotationPanel = new AnnotationPanel(this::getSocketClient, this::getConnectedNickname);
+        this.comparePanel = new ComparePanel(this::getSocketClient);
+        this.chatListener = chatPanel.createMessageListener();
+
+        this.fileMenuBar = new FileMenuBar(new FileMenuBar.Context() {
+            @Override
+            public SocketClient getSocketClient() {
+                return MainFrame.this.getSocketClient();
+            }
+
+            @Override
+            public List<Fish> getCurrentResult() {
+                return queryPanel.getTableModel().getFishList();
+            }
+
+            @Override
+            public Component getDialogParent() {
+                return MainFrame.this;
+            }
+
+            @Override
+            public void setFileStatusText(String text) {
+                fileStatusLabel.setText(text == null ? "" : text);
+            }
+
+            @Override
+            public void refreshAfterFileOperation() {
+                queryPanel.refresh();
+            }
+        }, this.session::getSessionId);
+
+        this.adminLogPanel = PermissionViewUtil.hasPermission(this.session, PermissionViewUtil.PERM_VIEW_LOGS)
+                ? new AdminLogPanel(this::getSocketClient, this.session) : null;
+
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         setJMenuBar(fileMenuBar);
         setSize(1020, 760);
@@ -96,17 +120,27 @@ public class MainFrame extends JFrame {
         setLocationRelativeTo(null);
         setContentPane(createContentPane());
         addTabs();
-        connectButton.addActionListener(event -> connectToServer());
+        applyPermissions();
+
+        if (connectResult != null) {
+            serverNameLabel.setText(connectResult.serverName());
+            serverVersionLabel.setText(connectResult.serverVersion());
+        }
+        if (socketClient != null) {
+            socketClient.addMessageListener(connectionListener);
+            socketClient.addMessageListener(chatListener);
+        }
+        connectionStatusLabel.setText(socketClient != null && socketClient.isConnected() ? "已连接" : "未连接");
+        connectionStatusLabel.setForeground(new Color(28, 126, 74));
+        queryPanel.setConnected(true);
+        chatPanel.setConnected(true, getConnectedNickname());
+        annotationPanel.setConnected(true);
+
         refreshButton.addActionListener(event -> refreshFromServer());
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent event) {
-                fileMenuBar.confirmSaveBeforeExit(() -> {
-                    if (socketClient != null) {
-                        socketClient.close();
-                    }
-                    MainFrame.this.dispose();
-                });
+                fileMenuBar.confirmSaveBeforeExit(() -> closeApplication());
             }
         });
 
@@ -124,6 +158,19 @@ public class MainFrame extends JFrame {
             comparePanel.selectFish(fish);
             tabbedPane.setSelectedComponent(comparePanel);
         });
+
+        // 登录进入主界面后自动获取服务器最新数据
+        SwingUtilities.invokeLater(this::refreshFromServer);
+    }
+
+    /** 兼容旧入口：不传握手信息时仅使用会话与连接构造主界面。 */
+    public MainFrame(SessionContext session, SocketClient socketClient) {
+        this(session, socketClient, null, null);
+    }
+
+    private void applyPermissions() {
+        PermissionViewUtil.applyToFishListPanel(queryPanel.getListPanel(), session);
+        PermissionViewUtil.applyToFileMenuBar(fileMenuBar, session);
     }
 
     private void markUnsaved() {
@@ -149,7 +196,7 @@ public class MainFrame extends JFrame {
         Thread worker = new Thread(() -> {
             FishDetail detail = null;
             try {
-                detail = new ClientFishService(client).getDetail(id);
+                detail = new ClientFishService(client, session::getSessionId).getDetail(id);
             } catch (ClientFishService.QueryException | RuntimeException ignored) {
                 // 详情获取失败时保留当前行基础字段展示，不影响其他界面
             }
@@ -179,7 +226,7 @@ public class MainFrame extends JFrame {
     private JPanel createHeaderPanel() {
         JPanel panel = new JPanel(new BorderLayout(8, 10));
         panel.add(createTitlePanel(), BorderLayout.NORTH);
-        panel.add(createConnectionPanel(), BorderLayout.CENTER);
+        panel.add(createSessionPanel(), BorderLayout.CENTER);
         panel.add(createStatusPanel(), BorderLayout.SOUTH);
         return panel;
     }
@@ -188,43 +235,21 @@ public class MainFrame extends JFrame {
         JPanel panel = new JPanel(new BorderLayout());
         JLabel title = new JLabel("海洋鱼类信息管理系统");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 23f));
-        title.setForeground(new java.awt.Color(24, 78, 119));
-        JLabel subtitle = new JLabel("客户端连接、协作聊天、鱼类资料查询、增删改与文件管理");
-        subtitle.setForeground(new java.awt.Color(95, 99, 104));
+        title.setForeground(new Color(24, 78, 119));
+        JLabel subtitle = new JLabel("角色权限、协作聊天、鱼类资料查询、增删改、文件管理与服务器日志");
+        subtitle.setForeground(new Color(95, 99, 104));
         panel.add(title, BorderLayout.NORTH);
         panel.add(subtitle, BorderLayout.SOUTH);
         return panel;
     }
 
-    private JPanel createConnectionPanel() {
-        JPanel panel = new JPanel(new GridBagLayout());
+    private JPanel createSessionPanel() {
+        JPanel panel = new JPanel(new BorderLayout(12, 6));
         panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new java.awt.Color(218, 225, 232)),
-                BorderFactory.createEmptyBorder(12, 20, 12, 20)));
-        GridBagConstraints constraints = new GridBagConstraints();
-        constraints.insets = new Insets(6, 10, 6, 10);
-        constraints.anchor = GridBagConstraints.WEST;
-
-        constraints.gridx = 0;
-        constraints.gridy = 0;
-        panel.add(new JLabel("昵称："), constraints);
-        constraints.gridx = 1;
-        constraints.fill = GridBagConstraints.HORIZONTAL;
-        constraints.weightx = 1;
-        panel.add(nicknameField, constraints);
-        constraints.gridx = 2;
-        constraints.fill = GridBagConstraints.NONE;
-        constraints.weightx = 0;
-        panel.add(connectButton, constraints);
-        constraints.gridx = 3;
-        panel.add(refreshButton, constraints);
-
-        constraints.gridx = 0;
-        constraints.gridy = 1;
-        panel.add(new JLabel("服务端地址："), constraints);
-        constraints.gridx = 1;
-        constraints.gridwidth = 3;
-        panel.add(new JLabel("127.0.0.1:8888"), constraints);
+                BorderFactory.createLineBorder(new Color(218, 225, 232)),
+                BorderFactory.createEmptyBorder(10, 18, 10, 18)));
+        panel.add(userInfoPanel, BorderLayout.CENTER);
+        panel.add(refreshButton, BorderLayout.EAST);
         return panel;
     }
 
@@ -243,15 +268,18 @@ public class MainFrame extends JFrame {
         tabbedPane.addTab("鱼类详情", detailPanel);
         tabbedPane.addTab("鱼类批注", annotationPanel);
         tabbedPane.addTab("鱼类对比", comparePanel);
+        if (adminLogPanel != null) {
+            tabbedPane.addTab("服务器日志", adminLogPanel);
+        }
     }
 
     private JComponent createStatusCard(String title, JLabel valueLabel) {
         JPanel card = new JPanel(new BorderLayout(5, 5));
         card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new java.awt.Color(218, 225, 232)),
+                BorderFactory.createLineBorder(new Color(218, 225, 232)),
                 BorderFactory.createEmptyBorder(8, 12, 8, 12)));
         JLabel titleLabel = new JLabel(title);
-        titleLabel.setForeground(new java.awt.Color(95, 99, 104));
+        titleLabel.setForeground(new Color(95, 99, 104));
         valueLabel.setHorizontalAlignment(SwingConstants.LEFT);
         valueLabel.setFont(valueLabel.getFont().deriveFont(Font.BOLD));
         card.add(titleLabel, BorderLayout.NORTH);
@@ -259,72 +287,69 @@ public class MainFrame extends JFrame {
         return card;
     }
 
-    private void connectToServer() {
-        String nickname = nicknameField.getText().trim();
-        if (nickname.isBlank()) {
-            DialogUtil.showNicknameRequired(this);
-            return;
-        }
-
-        connectButton.setEnabled(false);
-        connectionStatusLabel.setText("连接中...");
-        Thread connectionThread = new Thread(() -> {
-            SocketClient candidate = new SocketClient();
-            SocketClient.ConnectResult result;
+    /** 退出登录：发送 LOGOUT，清除会话并返回登录窗口。 */
+    private void logout() {
+        userInfoPanel.getLogoutButton().setEnabled(false);
+        String sessionId = session.getSessionId();
+        SocketClient client = socketClient;
+        Thread worker = new Thread(() -> {
+            String error = null;
             try {
-                result = candidate.connect(nickname);
-            } catch (RuntimeException exception) {
-                candidate.close();
-                result = SocketClient.ConnectResult.failure(
-                        SocketClient.FailureType.CONNECTION_FAILED, "连接失败");
+                if (client != null && client.isConnected() && !sessionId.isEmpty()) {
+                    new AuthClientService(client).logout(sessionId);
+                }
+            } catch (AuthClientService.AuthException e) {
+                error = e.getMessage();
+            } catch (RuntimeException e) {
+                error = "退出登录失败";
             }
-            SocketClient.ConnectResult finalResult = result;
-            SwingUtilities.invokeLater(() -> applyConnectionResult(candidate, finalResult));
-        }, "fish-connect-thread");
-        connectionThread.setDaemon(true);
-        connectionThread.start();
+            final String finalError = error;
+            SwingUtilities.invokeLater(() -> {
+                if (finalError != null && !finalError.isBlank()) {
+                    DialogUtil.showOperationFailed(MainFrame.this, finalError);
+                }
+                returnToLogin();
+            });
+        }, "fish-logout-thread");
+        worker.setDaemon(true);
+        worker.start();
     }
 
-    private void applyConnectionResult(SocketClient candidate, SocketClient.ConnectResult result) {
-        if (result.success()) {
-            detachListeners();
-            if (socketClient != null) {
-                socketClient.close();
-            }
-            socketClient = candidate;
-            connectedNickname = nicknameField.getText().trim();
-            socketClient.addMessageListener(connectionListener);
-            socketClient.addMessageListener(chatListener);
-            connectionStatusLabel.setText("已连接");
-            connectionStatusLabel.setForeground(new java.awt.Color(28, 126, 74));
-            serverNameLabel.setText(result.serverName());
-            serverVersionLabel.setText(result.serverVersion());
-            connectButton.setText("重新连接");
-            connectButton.setEnabled(true);
-            queryPanel.setConnected(true);
-            chatPanel.setConnected(true, getConnectedNickname());
-            annotationPanel.setConnected(true);
-            DialogUtil.showConnectionSuccess(this);
-            return;
+    /** 清除本地会话、断开连接并返回登录窗口。 */
+    private void returnToLogin() {
+        detachListeners();
+        session.clear();
+        if (socketClient != null) {
+            socketClient.close();
         }
+        dispose();
+        LoginFrame loginFrame = new LoginFrame();
+        loginFrame.setVisible(true);
+    }
 
-        candidate.close();
-        connectionStatusLabel.setText("未连接");
-        connectionStatusLabel.setForeground(null);
-        serverNameLabel.setText("-");
-        serverVersionLabel.setText("-");
-        connectButton.setEnabled(true);
-        connectedNickname = "";
-        queryPanel.setConnected(false);
-        chatPanel.setConnected(false, "");
-        annotationPanel.setConnected(false);
-        if (result.failureType() == SocketClient.FailureType.SERVER_UNAVAILABLE) {
-            DialogUtil.showServerUnavailable(this);
-        } else if (result.failureType() == SocketClient.FailureType.SERVER_ERROR) {
-            DialogUtil.showServerError(this, result.message());
-        } else {
-            DialogUtil.showConnectionFailed(this, result.message());
-        }
+    /** 关闭程序前尽量发送 LOGOUT，避免残留无效会话。 */
+    private void closeApplication() {
+        String sessionId = session.getSessionId();
+        SocketClient client = socketClient;
+        Thread worker = new Thread(() -> {
+            try {
+                if (client != null && client.isConnected() && !sessionId.isEmpty()) {
+                    new AuthClientService(client).logout(sessionId);
+                }
+            } catch (Exception ignored) {
+                // 退出阶段不阻塞用户关闭窗口
+            } finally {
+                if (client != null) {
+                    client.close();
+                }
+                SwingUtilities.invokeLater(() -> {
+                    dispose();
+                    System.exit(0);
+                });
+            }
+        }, "fish-exit-thread");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void detachListeners() {
@@ -332,20 +357,6 @@ public class MainFrame extends JFrame {
             socketClient.removeMessageListener(connectionListener);
             socketClient.removeMessageListener(chatListener);
         }
-    }
-
-    /** 被动断线时由 EDT 调用，重置连接状态与相关面板。 */
-    private void markDisconnected() {
-        connectionStatusLabel.setText("未连接");
-        connectionStatusLabel.setForeground(null);
-        serverNameLabel.setText("-");
-        serverVersionLabel.setText("-");
-        connectButton.setText("连接服务器");
-        connectButton.setEnabled(true);
-        connectedNickname = "";
-        queryPanel.setConnected(false);
-        chatPanel.setConnected(false, "");
-        annotationPanel.setConnected(false);
     }
 
     /** 后台发送 REFRESH 获取服务器最新完整数据并在 EDT 更新表格。 */
@@ -360,7 +371,7 @@ public class MainFrame extends JFrame {
             List<Fish> latest = null;
             String error = null;
             try {
-                latest = new ClientFishService(client).refresh();
+                latest = new ClientFishService(client, session::getSessionId).refresh();
             } catch (ClientFishService.QueryException e) {
                 error = e.getMessage();
             } catch (RuntimeException e) {
@@ -391,16 +402,12 @@ public class MainFrame extends JFrame {
         return connectedNickname;
     }
 
-    private String getNickname() {
-        return nicknameField.getText().trim();
+    public SessionContext getSession() {
+        return session;
     }
 
-    public JTextField getNicknameField() {
-        return nicknameField;
-    }
-
-    public JButton getConnectButton() {
-        return connectButton;
+    public UserInfoPanel getUserInfoPanel() {
+        return userInfoPanel;
     }
 
     public JButton getRefreshButton() {
@@ -437,6 +444,10 @@ public class MainFrame extends JFrame {
 
     public ComparePanel getComparePanel() {
         return comparePanel;
+    }
+
+    public AdminLogPanel getAdminLogPanel() {
+        return adminLogPanel;
     }
 
     public JTabbedPane getTabbedPane() {

@@ -128,6 +128,32 @@ public final class DialogUtil {
         showWarning(parent, message == null || message.isBlank() ? "请选择两条不同的鱼类资料" : message);
     }
 
+    /** 登录失败提示，优先使用服务器返回的中文原因（401 密码错误、403 账号禁用）。 */
+    public static void showLoginFailed(Component parent, int code, String serverMessage) {
+        String message = serverMessage;
+        if (message == null || message.isBlank()) {
+            message = switch (code) {
+                case 401 -> "用户名或密码错误";
+                case 403 -> "账号已被禁用";
+                case 400 -> "用户名和密码不能为空";
+                default -> "登录失败，请稍后重试";
+            };
+        }
+        showErrorWithTitle(parent, message, "登录失败");
+    }
+
+    /** 根据状态码给出权限/会话失效的中文提示，优先使用服务器返回的 message。 */
+    public static String authErrorMessage(int code, String serverMessage) {
+        if (serverMessage != null && !serverMessage.isBlank()) {
+            return serverMessage;
+        }
+        return switch (code) {
+            case 401 -> "未登录或会话已失效，请重新登录";
+            case 403 -> "当前角色没有执行该操作的权限";
+            default -> "操作失败，请稍后重试";
+        };
+    }
+
     private static void showWarning(Component parent, String message) {
         JOptionPane.showMessageDialog(parent, message, "提示", JOptionPane.WARNING_MESSAGE);
     }

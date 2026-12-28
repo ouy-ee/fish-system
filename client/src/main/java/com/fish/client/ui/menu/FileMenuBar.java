@@ -7,7 +7,11 @@ import com.fish.common.model.Fish;
 
 import javax.swing.*;
 import java.awt.Component;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * 文件管理菜单：打开、保存、另存为、备份、恢复、导出当前结果、下载全部资料。
@@ -66,13 +70,21 @@ public class FileMenuBar extends JMenuBar {
     private final JMenuItem exportCurrentItem = new JMenuItem("导出当前结果");
     private final JMenuItem downloadAllItem = new JMenuItem("下载全部资料");
 
+    private final Supplier<String> sessionIdSupplier;
+    private Predicate<String> permissionPredicate = permission -> true;
+
     private FileState fileState = FileState.SAVED;
     private String currentFileName = ClientFileService.DEFAULT_FILE;
     private boolean busy;
     private String lastBackupName = "";
 
     public FileMenuBar(Context context) {
+        this(context, () -> "");
+    }
+
+    public FileMenuBar(Context context, Supplier<String> sessionIdSupplier) {
         this.context = context;
+        this.sessionIdSupplier = sessionIdSupplier == null ? () -> "" : sessionIdSupplier;
         JMenu fileMenu = new JMenu("文件");
         fileMenu.add(openItem);
         fileMenu.add(saveItem);
@@ -116,12 +128,29 @@ public class FileMenuBar extends JMenuBar {
         context.setFileStatusText(state.label());
     }
 
+    /** 设置权限判断函数，与忙碌状态叠加控制各菜单项可用状态（不代替服务端权限校验）。 */
+    public void applyPermissions(Predicate<String> permissionPredicate) {
+        this.permissionPredicate = permissionPredicate == null
+                ? permission -> true : permissionPredicate;
+        updateMenuEnabled();
+    }
+
     private void setMenuBusy(boolean busy) {
         this.busy = busy;
-        for (JMenuItem item : new JMenuItem[]{
-                openItem, saveItem, saveAsItem, backupItem, restoreItem,
-                exportCurrentItem, downloadAllItem}) {
-            item.setEnabled(!busy);
+        updateMenuEnabled();
+    }
+
+    private void updateMenuEnabled() {
+        Map<JMenuItem, String> items = new LinkedHashMap<>();
+        items.put(openItem, "OPEN");
+        items.put(saveItem, "SAVE");
+        items.put(saveAsItem, "SAVE_AS");
+        items.put(backupItem, "BACKUP");
+        items.put(restoreItem, "RESTORE");
+        items.put(exportCurrentItem, "EXPORT");
+        items.put(downloadAllItem, "EXPORT");
+        for (Map.Entry<JMenuItem, String> entry : items.entrySet()) {
+            entry.getKey().setEnabled(!busy && permissionPredicate.test(entry.getValue()));
         }
     }
 
@@ -270,7 +299,7 @@ public class FileMenuBar extends JMenuBar {
             SocketClient.FileResult result = null;
             String error = null;
             try {
-                result = task.execute(new ClientFileService(client));
+                result = task.execute(new ClientFileService(client, sessionIdSupplier));
             } catch (ClientFileService.FileException e) {
                 error = e.getMessage();
             } catch (RuntimeException e) {
@@ -330,7 +359,7 @@ public class FileMenuBar extends JMenuBar {
         Thread worker = new Thread(() -> {
             String error = null;
             try {
-                new ClientFileService(client).save(fileName);
+                new ClientFileService(client, sessionIdSupplier).save(fileName);
             } catch (ClientFileService.FileException e) {
                 error = e.getMessage();
             } catch (RuntimeException e) {

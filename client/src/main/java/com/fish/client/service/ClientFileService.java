@@ -7,12 +7,14 @@ import com.fish.common.protocol.MessageType;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * 客户端文件管理服务：按 docs/API.md 组装 OPEN / SAVE / SAVE_AS / BACKUP / RESTORE / EXPORT 请求。
  *
  * <p>所有文件读写由服务器完成，客户端只发送请求并展示结果，不直接读写服务器文件；
- * 请求组装和文件名校验集中在服务层，界面类不直接拼接 JSON。</p>
+ * 请求组装和文件名校验集中在服务层，界面类不直接拼接 JSON。
+ * 文件管理接口均为受权限保护接口，data 中携带当前登录会话的 sessionId，由服务器校验权限。</p>
  */
 public class ClientFileService {
 
@@ -21,9 +23,16 @@ public class ClientFileService {
     public static final String SCOPE_ALL_DATA = "ALL_DATA";
 
     private final SocketClient socketClient;
+    private final Supplier<String> sessionIdSupplier;
 
     public ClientFileService(SocketClient socketClient) {
+        this(socketClient, () -> "");
+    }
+
+    /** 使用动态 sessionId 提供者构造，保证权限请求始终携带最新会话编号。 */
+    public ClientFileService(SocketClient socketClient, Supplier<String> sessionIdSupplier) {
         this.socketClient = socketClient;
+        this.sessionIdSupplier = sessionIdSupplier == null ? () -> "" : sessionIdSupplier;
     }
 
     /** 打开指定数据文件。 */
@@ -78,7 +87,10 @@ public class ClientFileService {
         if (socketClient == null || !socketClient.isConnected()) {
             throw new FileException(0, "请先连接服务器");
         }
-        SocketClient.FileResult result = socketClient.sendFileOperation(type, data);
+        Map<String, Object> payload = new LinkedHashMap<>(data);
+        String sessionId = sessionIdSupplier.get();
+        payload.put("sessionId", sessionId == null ? "" : sessionId.trim());
+        SocketClient.FileResult result = socketClient.sendFileOperation(type, payload);
         if (result.success()) {
             return result;
         }

@@ -10,6 +10,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -30,6 +31,8 @@ public class FishListPanel extends JPanel {
     private final Supplier<String[]> conditionSupplier;
     private final Runnable onUnsavedChange;
     private final Consumer<Boolean> onBusyChange;
+    private Supplier<String> sessionIdSupplier = () -> "";
+    private Predicate<String> permissionPredicate = permission -> true;
     private Consumer<Fish> onSelectionChange;
     private Runnable onDataChange = () -> {};
     private final FishTableModel tableModel = new FishTableModel();
@@ -75,6 +78,21 @@ public class FishListPanel extends JPanel {
     /** 设置选中行变化回调（供详情/批注/对比面板联动）。 */
     public void setOnSelectionChange(Consumer<Fish> onSelectionChange) {
         this.onSelectionChange = onSelectionChange;
+    }
+
+    /** 设置 sessionId 提供者，增删改请求按权限协议携带会话编号。 */
+    public void setSessionIdSupplier(Supplier<String> sessionIdSupplier) {
+        this.sessionIdSupplier = sessionIdSupplier == null ? () -> "" : sessionIdSupplier;
+    }
+
+    /**
+     * 设置权限判断函数，控制新增/修改/删除按钮的可用状态。
+     * 仅改善体验，真正的权限由服务器校验。
+     */
+    public void setPermissionPredicate(Predicate<String> permissionPredicate) {
+        this.permissionPredicate = permissionPredicate == null
+                ? permission -> true : permissionPredicate;
+        updateButtonsEnabled();
     }
 
     /** 获取当前选中的鱼类资料，未选中返回 null（不弹提示）。 */
@@ -140,9 +158,9 @@ public class FishListPanel extends JPanel {
 
     private void updateButtonsEnabled() {
         boolean enabled = !busy && !externalBusy;
-        addButton.setEnabled(enabled);
-        updateButton.setEnabled(enabled);
-        deleteButton.setEnabled(enabled);
+        addButton.setEnabled(enabled && permissionPredicate.test("ADD"));
+        updateButton.setEnabled(enabled && permissionPredicate.test("UPDATE"));
+        deleteButton.setEnabled(enabled && permissionPredicate.test("DELETE"));
     }
 
     /** 设置表格数据变化回调（例如同步鱼类对比下拉框）。 */
@@ -264,7 +282,7 @@ public class FishListPanel extends JPanel {
      */
     private void runMutation(SocketClient client, String action, MutationTask task) {
         String[] condition = conditionSupplier.get();
-        ClientFishService service = new ClientFishService(client);
+        ClientFishService service = new ClientFishService(client, sessionIdSupplier);
         setBusy(true);
         statusLabel.setText(action + "中...");
         statusLabel.setForeground(new Color(24, 78, 119));

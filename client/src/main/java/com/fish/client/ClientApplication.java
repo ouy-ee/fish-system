@@ -1,11 +1,11 @@
 package com.fish.client;
 
-import com.fish.client.ui.MainFrame;
+import com.fish.client.ui.LoginFrame;
 
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
-/** 客户端程序入口。 */
+/** 客户端程序入口：先显示登录窗口，登录成功后进入主界面。 */
 public final class ClientApplication {
     private ClientApplication() {
     }
@@ -16,8 +16,8 @@ public final class ClientApplication {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
             } catch (Exception ignored) {
             }
-            MainFrame frame = new MainFrame();
-            frame.setVisible(true);
+            LoginFrame loginFrame = new LoginFrame();
+            loginFrame.setVisible(true);
         });
     }
 }
