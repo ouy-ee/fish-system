@@ -1,9 +1,16 @@
 package com.fish.client.service;
 
-import com.fish.common.model.Fish;
+import com.fish.client.model.FishDetail;
 import com.fish.client.network.SocketClient;
+import com.fish.client.util.ImageLoader;
+import com.fish.common.model.Fish;
 import com.fish.common.protocol.MessageType;
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.reflect.TypeToken;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +21,8 @@ import java.util.Map;
  * <p>请求组装和字段校验集中在服务层，界面类不直接拼接 JSON，也不重新定义 Fish 或协议类。</p>
  */
 public class ClientFishService {
+
+    private static final Gson GSON = new Gson();
 
     private final SocketClient socketClient;
 
@@ -49,6 +58,85 @@ public class ClientFishService {
             throw new QueryException(message);
         }
         return result.fishList();
+    }
+
+    /**
+     * 刷新获取服务器当前完整最新数据（REFRESH）。
+     * 按 docs/API.md，成功响应 data 为 {@code {recordCount, fishList}}。
+     */
+    public List<Fish> refresh() throws QueryException {
+        if (socketClient == null || !socketClient.isConnected()) {
+            throw new QueryException("请先连接服务器");
+        }
+        SocketClient.ResponseResult result = socketClient.sendRequest(
+                MessageType.REFRESH, new LinkedHashMap<>());
+        if (!result.success()) {
+            if (result.failureType() == SocketClient.FailureType.NOT_CONNECTED) {
+                throw new QueryException("请先连接服务器");
+            }
+            throw new QueryException(result.message() == null || result.message().isBlank()
+                    ? "刷新失败，请稍后重试" : result.message());
+        }
+        JsonElement data = result.data();
+        JsonElement fishArray = null;
+        if (data != null && data.isJsonObject()) {
+            JsonObject object = data.getAsJsonObject();
+            if (object.has("fishList") && object.get("fishList").isJsonArray()) {
+                fishArray = object.get("fishList");
+            }
+        } else if (data != null && data.isJsonArray()) {
+            // 兼容旧版直接返回数组的服务端
+            fishArray = data;
+        }
+        if (fishArray == null) {
+            throw new QueryException("服务器返回数据格式错误");
+        }
+        List<Fish> fishList = GSON.fromJson(fishArray, new TypeToken<List<Fish>>() {}.getType());
+        return fishList == null ? Collections.emptyList() : fishList;
+    }
+
+    /**
+     * 按 id 获取鱼类详情（GET_DETAIL）。
+     * 按 docs/API.md，成功响应 data 在鱼类八字段之外附带受控图片相对路径 imagePath
+     * （图片不存在时为 null），客户端只接受位于 images 目录内的安全相对路径。
+     */
+    public FishDetail getDetail(String id) throws QueryException {
+        String normalizedId = normalize(id);
+        if (normalizedId.isEmpty()) {
+            throw new QueryException("鱼类编号不能为空");
+        }
+        if (socketClient == null || !socketClient.isConnected()) {
+            throw new QueryException("请先连接服务器");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", normalizedId);
+        SocketClient.ResponseResult result = socketClient.sendRequest(MessageType.GET_DETAIL, data);
+        if (!result.success()) {
+            if (result.failureType() == SocketClient.FailureType.NOT_CONNECTED) {
+                throw new QueryException("请先连接服务器");
+            }
+            throw new QueryException(result.message() == null || result.message().isBlank()
+                    ? "获取详情失败" : result.message());
+        }
+        JsonElement dataElement = result.data();
+        if (dataElement == null || !dataElement.isJsonObject()) {
+            throw new QueryException("服务器返回数据格式错误");
+        }
+        JsonObject object = dataElement.getAsJsonObject();
+        Fish fish = GSON.fromJson(object, Fish.class);
+        if (fish == null || normalize(fish.getId()).isEmpty()) {
+            throw new QueryException("服务器返回数据格式错误");
+        }
+        String imagePath = null;
+        JsonElement imageElement = object.get("imagePath");
+        if (imageElement != null && !imageElement.isJsonNull()) {
+            String candidate = imageElement.getAsString();
+            // 只接受服务器生成的受控相对路径，拒绝任意绝对路径或路径穿越
+            if (ImageLoader.isSafeRelativeImagePath(candidate)) {
+                imagePath = candidate.trim();
+            }
+        }
+        return new FishDetail(fish, imagePath);
     }
 
     /**

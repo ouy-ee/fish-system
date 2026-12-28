@@ -116,6 +116,18 @@ public final class DialogUtil {
                 "退出确认", JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
     }
 
+    /** 聊天、批注等协作操作失败提示。 */
+    public static void showCooperationFailed(Component parent, String message) {
+        showErrorWithTitle(parent,
+                message == null || message.isBlank() ? "操作失败，请稍后重试" : message,
+                "操作失败");
+    }
+
+    /** 鱼类对比选择错误提示（未选两条或选了同一条）。 */
+    public static void showCompareSelectionError(Component parent, String message) {
+        showWarning(parent, message == null || message.isBlank() ? "请选择两条不同的鱼类资料" : message);
+    }
+
     private static void showWarning(Component parent, String message) {
         JOptionPane.showMessageDialog(parent, message, "提示", JOptionPane.WARNING_MESSAGE);
     }

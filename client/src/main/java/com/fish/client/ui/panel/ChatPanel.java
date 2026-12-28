@@ -1,0 +1,220 @@
+package com.fish.client.ui.panel;
+
+import com.fish.client.model.ChatMessage;
+import com.fish.client.network.ServerMessageListener;
+import com.fish.client.network.SocketClient;
+import com.fish.client.service.ClientChatService;
+import com.fish.client.util.DialogUtil;
+import com.google.gson.JsonObject;
+
+import javax.swing.*;
+import java.awt.*;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * 聊天面板：消息显示区、输入框、发送按钮、当前昵称与在线状态提示。
+ *
+ * <p>发送请求放后台线程，接收服务器广播由 {@link ServerMessageListener} 回调，
+ * 所有界面更新统一使用 SwingUtilities.invokeLater 回到 EDT；空消息不发送，
+ * 连接断开显示中文提示。</p>
+ */
+public class ChatPanel extends JPanel {
+
+    private static final int MAX_DISPLAY_LINES = 300;
+
+    private final Supplier<SocketClient> socketClientSupplier;
+    private final Supplier<String> nicknameSupplier;
+
+    private final JTextArea messageArea = new JTextArea();
+    private final JTextField inputField = new JTextField();
+    private final JButton sendButton = new JButton("发送");
+    private final JLabel nicknameLabel = new JLabel("当前昵称：-");
+    private final JLabel onlineStatusLabel = new JLabel("未连接");
+
+    private final Set<String> displayedKeys = new LinkedHashSet<>();
+    private boolean connected;
+    private boolean sending;
+
+    public ChatPanel(Supplier<SocketClient> socketClientSupplier, Supplier<String> nicknameSupplier) {
+        this.socketClientSupplier = socketClientSupplier;
+        this.nicknameSupplier = nicknameSupplier;
+        setLayout(new BorderLayout(10, 10));
+        setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
+        add(createHeaderPanel(), BorderLayout.NORTH);
+        add(createMessagePanel(), BorderLayout.CENTER);
+        add(createInputPanel(), BorderLayout.SOUTH);
+
+        sendButton.addActionListener(event -> sendMessage());
+        inputField.addActionListener(event -> sendMessage());
+    }
+
+    private JPanel createHeaderPanel() {
+        JPanel panel = new JPanel(new BorderLayout());
+        nicknameLabel.setFont(nicknameLabel.getFont().deriveFont(Font.BOLD));
+        panel.add(nicknameLabel, BorderLayout.WEST);
+        panel.add(onlineStatusLabel, BorderLayout.EAST);
+        return panel;
+    }
+
+    private JComponent createMessagePanel() {
+        messageArea.setEditable(false);
+        messageArea.setLineWrap(true);
+        messageArea.setWrapStyleWord(true);
+        messageArea.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
+        messageArea.setBackground(new Color(250, 252, 254));
+        JScrollPane scroll = new JScrollPane(messageArea);
+        scroll.setBorder(BorderFactory.createLineBorder(new Color(218, 225, 232)));
+        return scroll;
+    }
+
+    private JPanel createInputPanel() {
+        JPanel panel = new JPanel(new BorderLayout(8, 0));
+        panel.add(inputField, BorderLayout.CENTER);
+        panel.add(sendButton, BorderLayout.EAST);
+        return panel;
+    }
+
+    /** 连接状态变化：更新在线提示；昵称在连接成功时由主界面同步。 */
+    public void setConnected(boolean connected, String nickname) {
+        this.connected = connected;
+        SwingUtilities.invokeLater(() -> {
+            nicknameLabel.setText("当前昵称：" + (nickname == null || nickname.isBlank() ? "-" : nickname));
+            onlineStatusLabel.setText(connected ? "在线" : "未连接");
+            onlineStatusLabel.setForeground(connected
+                    ? new Color(28, 126, 74) : new Color(186, 48, 48));
+        });
+    }
+
+    /** 聊天消息监听器，可直接注册到 SocketClient。 */
+    public ServerMessageListener createMessageListener() {
+        return new ServerMessageListener() {
+            @Override
+            public void onChatMessage(ChatMessage message) {
+                appendMessage(message);
+            }
+
+            @Override
+            public void onServerEvent(String eventType, JsonObject data) {
+                if ("ONLINE_COUNT".equals(eventType) && data != null && data.has("count")) {
+                    SwingUtilities.invokeLater(() ->
+                            onlineStatusLabel.setText("在线（" + data.get("count").getAsString() + " 人）"));
+                }
+            }
+
+            @Override
+            public void onConnectionLost(String reason) {
+                setConnected(false, nicknameSupplier == null ? null : nicknameSupplier.get());
+                SwingUtilities.invokeLater(() ->
+                        appendSystemNotice(reason == null || reason.isBlank()
+                                ? "与服务器的连接已断开" : reason));
+            }
+        };
+    }
+
+    private void sendMessage() {
+        String text = inputField.getText().trim();
+        if (text.isEmpty()) {
+            DialogUtil.showValidationError(this, "聊天消息不能为空");
+            return;
+        }
+        SocketClient client = socketClientSupplier.get();
+        if (client == null || !client.isConnected()) {
+            DialogUtil.showConnectFirst(this);
+            return;
+        }
+        if (sending) {
+            return;
+        }
+        String nickname = nicknameSupplier == null ? "" : nicknameSupplier.get();
+        String sendTime = ClientChatService.now();
+        sending = true;
+        sendButton.setEnabled(false);
+        inputField.setEnabled(false);
+
+        Thread worker = new Thread(() -> {
+            String error = null;
+            try {
+                new ClientChatService(client).send(nickname, text);
+            } catch (ClientChatService.ChatException e) {
+                error = e.getMessage();
+            } catch (RuntimeException e) {
+                error = "发送失败，请稍后重试";
+            }
+            String finalError = error;
+            SwingUtilities.invokeLater(() -> {
+                sending = false;
+                sendButton.setEnabled(true);
+                inputField.setEnabled(true);
+                if (finalError != null) {
+                    DialogUtil.showCooperationFailed(ChatPanel.this, finalError);
+                    return;
+                }
+                inputField.setText("");
+                // 本地立即回显；若服务器也回显同样内容，由 appendMessage 去重
+                appendMessage(ClientChatService.localMessage(nickname, text, sendTime));
+            });
+        }, "fish-chat-send-thread");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /** 追加一条聊天消息（可在任意线程调用），按内容去重并由 EDT 更新界面。 */
+    public void appendMessage(ChatMessage message) {
+        if (message == null || message.message() == null || message.message().isBlank()) {
+            return;
+        }
+        String key = message.nickname() + "|" + message.message() + "|" + message.sendTime();
+        SwingUtilities.invokeLater(() -> {
+            if (!displayedKeys.add(key)) {
+                return;
+            }
+            String prefix = message.sendTime().isEmpty() ? "" : "[" + message.sendTime() + "] ";
+            String author = message.nickname().isEmpty() ? "匿名" : message.nickname();
+            messageArea.append(prefix + author + "：" + message.message() + "\n");
+            trimHistory();
+            messageArea.setCaretPosition(messageArea.getDocument().getLength());
+        });
+    }
+
+    /** 追加系统提示（如连接断开），由 EDT 更新界面。 */
+    public void appendSystemNotice(String notice) {
+        SwingUtilities.invokeLater(() -> {
+            messageArea.append("【系统】" + notice + "\n");
+            trimHistory();
+            messageArea.setCaretPosition(messageArea.getDocument().getLength());
+        });
+    }
+
+    private void trimHistory() {
+        if (displayedKeys.size() > MAX_DISPLAY_LINES) {
+            String first = displayedKeys.iterator().next();
+            displayedKeys.remove(first);
+        }
+    }
+
+    public JTextArea getMessageArea() {
+        return messageArea;
+    }
+
+    public JTextField getInputField() {
+        return inputField;
+    }
+
+    public JButton getSendButton() {
+        return sendButton;
+    }
+
+    public JLabel getNicknameLabel() {
+        return nicknameLabel;
+    }
+
+    public JLabel getOnlineStatusLabel() {
+        return onlineStatusLabel;
+    }
+
+    public boolean isConnected() {
+        return connected;
+    }
+}
