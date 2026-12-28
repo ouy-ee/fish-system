@@ -1,6 +1,7 @@
 package com.fish.client;
 
 import com.fish.client.ui.LoginFrame;
+import com.fish.client.ui.util.UIStyle;
 
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -16,6 +17,7 @@ public final class ClientApplication {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
             } catch (Exception ignored) {
             }
+            UIStyle.installGlobalStyle();
             LoginFrame loginFrame = new LoginFrame();
             loginFrame.setVisible(true);
         });

@@ -13,7 +13,7 @@ public final class DialogUtil {
     }
 
     public static void showServerUnavailable(Component parent) {
-        showError(parent, "服务器未启动，请先启动 127.0.0.1:8888 的服务端");
+        showErrorWithTitle(parent, "服务器未启动，请先启动 127.0.0.1:8888 的服务端", "连接失败");
     }
 
     public static void showConnectionFailed(Component parent, String message) {
@@ -80,9 +80,12 @@ public final class DialogUtil {
     }
 
     public static void showOperationFailed(Component parent, String message) {
-        showErrorWithTitle(parent,
-                message == null || message.isBlank() ? "操作失败，请稍后重试" : message,
-                "操作失败");
+        String text = message == null || message.isBlank() ? "操作失败，请稍后重试" : message;
+        // 会话失效类错误附可操作建议
+        if (text.contains("会话") || text.contains("未登录") || text.contains("401")) {
+            text = text + "\n请重新登录后再试。";
+        }
+        showErrorWithTitle(parent, text, "操作失败");
     }
 
     /**

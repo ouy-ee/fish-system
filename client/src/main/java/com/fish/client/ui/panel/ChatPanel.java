@@ -4,6 +4,7 @@ import com.fish.client.model.ChatMessage;
 import com.fish.client.network.ServerMessageListener;
 import com.fish.client.network.SocketClient;
 import com.fish.client.service.ClientChatService;
+import com.fish.client.ui.util.UIStyle;
 import com.fish.client.util.DialogUtil;
 import com.google.gson.JsonObject;
 
@@ -23,13 +24,14 @@ import java.util.function.Supplier;
 public class ChatPanel extends JPanel {
 
     private static final int MAX_DISPLAY_LINES = 300;
+    private static final int MAX_MESSAGE_LENGTH = 500;
 
     private final Supplier<SocketClient> socketClientSupplier;
     private final Supplier<String> nicknameSupplier;
 
     private final JTextArea messageArea = new JTextArea();
     private final JTextField inputField = new JTextField();
-    private final JButton sendButton = new JButton("发送");
+    private final JButton sendButton = UIStyle.primaryButton("发送");
     private final JLabel nicknameLabel = new JLabel("当前昵称：-");
     private final JLabel onlineStatusLabel = new JLabel("未连接");
 
@@ -40,11 +42,15 @@ public class ChatPanel extends JPanel {
     public ChatPanel(Supplier<SocketClient> socketClientSupplier, Supplier<String> nicknameSupplier) {
         this.socketClientSupplier = socketClientSupplier;
         this.nicknameSupplier = nicknameSupplier;
-        setLayout(new BorderLayout(10, 10));
-        setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
-        add(createHeaderPanel(), BorderLayout.NORTH);
-        add(createMessagePanel(), BorderLayout.CENTER);
-        add(createInputPanel(), BorderLayout.SOUTH);
+        setLayout(new BorderLayout());
+        setBackground(UIStyle.PAGE_BG);
+        setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
+
+        JPanel card = UIStyle.card(new BorderLayout(0, 12), 16, 18, 16, 18);
+        card.add(createHeaderPanel(), BorderLayout.NORTH);
+        card.add(createMessagePanel(), BorderLayout.CENTER);
+        card.add(createInputPanel(), BorderLayout.SOUTH);
+        add(card, BorderLayout.CENTER);
 
         sendButton.addActionListener(event -> sendMessage());
         inputField.addActionListener(event -> sendMessage());
@@ -52,8 +58,18 @@ public class ChatPanel extends JPanel {
 
     private JPanel createHeaderPanel() {
         JPanel panel = new JPanel(new BorderLayout());
-        nicknameLabel.setFont(nicknameLabel.getFont().deriveFont(Font.BOLD));
-        panel.add(nicknameLabel, BorderLayout.WEST);
+        panel.setOpaque(false);
+        JPanel titleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        titleRow.setOpaque(false);
+        JLabel title = new JLabel("团队聊天");
+        title.setFont(UIStyle.boldFont(UIStyle.FONT_SIZE_SECTION));
+        title.setForeground(UIStyle.TEXT);
+        titleRow.add(title);
+        nicknameLabel.setFont(UIStyle.font(12, Font.PLAIN));
+        nicknameLabel.setForeground(UIStyle.TEXT_SECONDARY);
+        titleRow.add(nicknameLabel);
+        panel.add(titleRow, BorderLayout.WEST);
+        onlineStatusLabel.setFont(UIStyle.font(12, Font.BOLD));
         panel.add(onlineStatusLabel, BorderLayout.EAST);
         return panel;
     }
@@ -62,15 +78,17 @@ public class ChatPanel extends JPanel {
         messageArea.setEditable(false);
         messageArea.setLineWrap(true);
         messageArea.setWrapStyleWord(true);
-        messageArea.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
-        messageArea.setBackground(new Color(250, 252, 254));
+        UIStyle.styleTextArea(messageArea);
+        messageArea.setBackground(UIStyle.TABLE_STRIPE_BG);
         JScrollPane scroll = new JScrollPane(messageArea);
-        scroll.setBorder(BorderFactory.createLineBorder(new Color(218, 225, 232)));
+        UIStyle.styleScrollPane(scroll);
         return scroll;
     }
 
     private JPanel createInputPanel() {
         JPanel panel = new JPanel(new BorderLayout(8, 0));
+        panel.setOpaque(false);
+        UIStyle.styleText(inputField);
         panel.add(inputField, BorderLayout.CENTER);
         panel.add(sendButton, BorderLayout.EAST);
         return panel;
@@ -82,8 +100,7 @@ public class ChatPanel extends JPanel {
         SwingUtilities.invokeLater(() -> {
             nicknameLabel.setText("当前昵称：" + (nickname == null || nickname.isBlank() ? "-" : nickname));
             onlineStatusLabel.setText(connected ? "在线" : "未连接");
-            onlineStatusLabel.setForeground(connected
-                    ? new Color(28, 126, 74) : new Color(186, 48, 48));
+            onlineStatusLabel.setForeground(connected ? UIStyle.SUCCESS : UIStyle.DANGER);
         });
     }
 
@@ -117,6 +134,10 @@ public class ChatPanel extends JPanel {
         String text = inputField.getText().trim();
         if (text.isEmpty()) {
             DialogUtil.showValidationError(this, "聊天消息不能为空");
+            return;
+        }
+        if (text.length() > MAX_MESSAGE_LENGTH) {
+            DialogUtil.showValidationError(this, "聊天消息不能超过 " + MAX_MESSAGE_LENGTH + " 个字符");
             return;
         }
         SocketClient client = socketClientSupplier.get();
