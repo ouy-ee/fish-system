@@ -140,6 +140,21 @@
 }
 ~~~
 
+`sortField` 取值：
+
+| 值 | 说明 |
+|---|---|
+| `""` | 不排序，保持服务器工作数据原有顺序 |
+| `"id"` | 按编号排序 |
+| `"maxLengthCm"` | 按最大体长排序 |
+
+`sortOrder` 取值：
+
+| 值 | 说明 |
+|---|---|
+| `ASC` | 升序 |
+| `DESC` | 降序 |
+
 服务器响应：
 
 ~~~json
@@ -163,11 +178,16 @@
 
 查询规则：
 
-- keyword 可以匹配中文名、学名和描述
+- keyword 可以匹配中文名、学名和描述，不区分大小写
 - family 和 habitat 支持精确匹配
 - 多个条件同时存在时使用 AND
-- 空的 maxLengthCm 排在有数值的记录之后
+- `sortField` 取值忽略大小写
+- `sortField` 支持 `id` 和 `maxLengthCm`，空字符串表示不排序
+- `sortOrder` 只能是 `ASC` 或 `DESC`，否则返回 400 查询参数错误
+- 空的 maxLengthCm 在 ASC 和 DESC 下都排在有数值的记录之后
+- 排序只作用于查询结果副本，不修改服务器原始工作数据
 - 没有查询结果时返回空数组，不作为服务器错误
+- 非法 `sortField` 或 `sortOrder` 返回 400：
 
 ## 8. GET_DETAIL，查看详情
 
@@ -700,7 +720,8 @@ data/
 | 用户名 | 密码 | 角色 |
 |---|---|---|
 | admin | admin123 | ADMIN |
-| student | 123456 | USER |
+| student | student123 | USER |
+| disabled | disabled123 | USER（enabled=false，登录返回 403） |
 
 客户端请求：
 
@@ -709,7 +730,7 @@ data/
   "type": "LOGIN",
   "data": {
     "username": "student",
-    "password": "123456"
+    "password": "student123"
   }
 }
 ~~~
