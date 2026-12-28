@@ -259,16 +259,19 @@ public class FileService {
      * 导出数据到 data/export/ 目录。
      * CURRENT_RESULT 导出客户端提供的查询结果；ALL_DATA 导出服务器当前完整数据。
      * 导出成功后不清除未保存状态。
+     * 无论成功、参数错误还是写入失败都返回完整响应，不让客户端无限等待。
      */
     public Response<?> export(String scope, String fileName, List<Fish> fishList, String operator) {
         String error = FileNameValidator.validate(fileName);
         if (error != null) {
             ServerLogger.warn("导出请求参数错误 operator=" + operator + " 原因：" + error);
+            OperationLogService.log(operator, "EXPORT", fileName, "FAILED");
             return new Response<>(ServerConfig.BAD_REQUEST, error, null);
         }
         if (scope == null || scope.trim().isEmpty()
                 || (!SCOPE_CURRENT_RESULT.equals(scope.trim()) && !SCOPE_ALL_DATA.equals(scope.trim()))) {
             ServerLogger.warn("导出范围错误 operator=" + operator + " scope=" + scope);
+            OperationLogService.log(operator, "EXPORT", fileName, "FAILED");
             return new Response<>(ServerConfig.BAD_REQUEST, "导出范围必须为 CURRENT_RESULT 或 ALL_DATA", null);
         }
         scope = scope.trim();
@@ -278,20 +281,23 @@ public class FileService {
             // 导出文件不能覆盖当前正在编辑的主数据文件
             if (target.normalize().equals(dataDir.resolve(currentFileName).normalize())) {
                 ServerLogger.warn("导出文件不能覆盖当前工作文件 operator=" + operator + " fileName=" + fileName);
+                OperationLogService.log(operator, "EXPORT", fileName, "FAILED");
                 return new Response<>(ServerConfig.CONFLICT, "导出文件不能覆盖当前工作文件", null);
             }
 
             List<Fish> toExport;
             if (SCOPE_CURRENT_RESULT.equals(scope)) {
                 // 当前查询结果由客户端提供，服务器逐条校验后再导出
-                if (fishList == null) {
-                    ServerLogger.warn("导出数据不能为空 operator=" + operator);
-                    return new Response<>(ServerConfig.BAD_REQUEST, "导出数据不能为空", null);
+                if (fishList == null || fishList.isEmpty()) {
+                    ServerLogger.warn("导出当前结果为空 operator=" + operator);
+                    OperationLogService.log(operator, "EXPORT", fileName, "FAILED");
+                    return new Response<>(ServerConfig.BAD_REQUEST, "当前查询结果为空，请先查询再导出", null);
                 }
                 for (Fish fish : fishList) {
                     String fishError = FishValidator.validate(fish);
                     if (fishError != null) {
                         ServerLogger.warn("导出数据格式错误 operator=" + operator + " 原因：" + fishError);
+                        OperationLogService.log(operator, "EXPORT", fileName, "FAILED");
                         return new Response<>(ServerConfig.BAD_REQUEST, "导出数据格式错误：" + fishError, null);
                     }
                 }
@@ -302,13 +308,19 @@ public class FileService {
             }
 
             try {
+                // 导出目录在运行期间被删除时自动重建
+                Files.createDirectories(exportDir);
                 atomicWrite(target, toExport);
-                ServerLogger.info("导出成功 operator=" + operator + " scope=" + scope
-                        + " fileName=" + fileName + " 共 " + toExport.size() + " 条");
-                return new Response<>(SystemConstants.SUCCESS, "导出成功", new FileData(fileName, toExport.size()));
+                ServerLogger.info("EXPORT success operator=" + operator + " scope=" + scope
+                        + " file=" + fileName + " count=" + toExport.size());
+                OperationLogService.log(operator, "EXPORT", fileName, "SUCCESS");
+                String relativePath = ServerConfig.EXPORT_DIR + "/" + fileName;
+                return new Response<>(SystemConstants.SUCCESS, "导出成功",
+                        new ExportData(scope, fileName, toExport.size(), relativePath));
             } catch (IOException e) {
-                ServerLogger.error("导出失败 operator=" + operator + " fileName=" + fileName, e);
-                return new Response<>(SystemConstants.ERROR, "导出失败", null);
+                ServerLogger.error("EXPORT failed operator=" + operator + " file=" + fileName, e);
+                OperationLogService.log(operator, "EXPORT", fileName, "FAILED");
+                return new Response<>(SystemConstants.ERROR, "导出失败：文件写入失败", null);
             }
         }
     }
@@ -367,6 +379,24 @@ public class FileService {
 
         BackupData(String fileName) {
             this.fileName = fileName;
+        }
+    }
+
+    /**
+     * 导出成功响应数据：范围、文件名、记录数和相对路径。
+     * 字段顺序与协议文档保持一致：scope、fileName、recordCount、relativePath。
+     */
+    private static class ExportData {
+        private final String scope;
+        private final String fileName;
+        private final int recordCount;
+        private final String relativePath;
+
+        ExportData(String scope, String fileName, int recordCount, String relativePath) {
+            this.scope = scope;
+            this.fileName = fileName;
+            this.recordCount = recordCount;
+            this.relativePath = relativePath;
         }
     }
 }

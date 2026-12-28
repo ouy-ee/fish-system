@@ -628,8 +628,10 @@ public class ClientHandler implements Runnable {
 
     /**
      * 向客户端发送一行 JSON 响应。
+     * println 后显式 flush，保证成功、失败和参数错误响应都立即发送，客户端不会一直等待。
      */
     private void send(PrintWriter writer, Response<?> response) {
         writer.println(GSON.toJson(response));
+        writer.flush();
     }
 }
