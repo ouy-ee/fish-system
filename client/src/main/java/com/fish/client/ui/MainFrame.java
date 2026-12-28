@@ -308,18 +308,18 @@ public class MainFrame extends JFrame {
         return card;
     }
 
-    /** 文件状态是主界面实时变化的文本：根据“失败 / 未保存 / 处理中 / 已保存”切换语义色。 */
+    /** 文件状态是主界面实时变化的文本：根据“失败 / 超时 / 未保存 / 处理中 / 已保存 / 成功”切换语义色。 */
     private void updateFileStatusLabel(String text) {
         String status = text == null ? "" : text;
         fileStatusLabel.setText(status);
         if (status.contains("失败")) {
             fileStatusLabel.setForeground(UIStyle.DANGER);
-        } else if (status.contains("未保存")) {
+        } else if (status.contains("超时") || status.contains("未保存")) {
             fileStatusLabel.setForeground(UIStyle.WARNING);
         } else if (status.contains("保存中") || status.contains("处理中")
                 || status.contains("中...")) {
             fileStatusLabel.setForeground(UIStyle.ACCENT);
-        } else if (status.contains("已保存")) {
+        } else if (status.contains("已保存") || status.contains("成功")) {
             fileStatusLabel.setForeground(UIStyle.SUCCESS);
         } else {
             fileStatusLabel.setForeground(UIStyle.TEXT);

@@ -97,9 +97,9 @@ public class ClientFileService {
         String message = result.message() == null || result.message().isBlank()
                 ? fallbackMessage : result.message();
         if (result.failureType() == SocketClient.FailureType.NOT_CONNECTED) {
-            throw new FileException(0, "请先连接服务器");
+            throw new FileException(0, "请先连接服务器", result.failureType());
         }
-        throw new FileException(result.code(), message);
+        throw new FileException(result.code(), message, result.failureType());
     }
 
     /**
@@ -118,17 +118,32 @@ public class ClientFileService {
         return name;
     }
 
-    /** 文件操作失败时向界面层传递的异常，携带服务端状态码（0 表示本地校验/未连接）。 */
+    /** 文件操作失败时向界面层传递的异常，携带服务端状态码（0 表示本地校验/未连接）与失败类型。 */
     public static class FileException extends Exception {
         private final int code;
+        private final SocketClient.FailureType failureType;
 
         public FileException(int code, String message) {
+            this(code, message, null);
+        }
+
+        public FileException(int code, String message, SocketClient.FailureType failureType) {
             super(message);
             this.code = code;
+            this.failureType = failureType;
         }
 
         public int getCode() {
             return code;
+        }
+
+        public SocketClient.FailureType getFailureType() {
+            return failureType;
+        }
+
+        /** 是否为请求超时（客户端等待响应超过读超时时间）。 */
+        public boolean isTimeout() {
+            return failureType == SocketClient.FailureType.TIMEOUT;
         }
     }
 }

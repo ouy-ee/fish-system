@@ -384,6 +384,9 @@ public class FileMenuBar extends JMenuBar {
     }
 
     private void exportCurrentResult() {
+        if (busy) {
+            return; // 防止导出过程中重复点击产生重复请求
+        }
         SocketClient client = requireConnectedClient();
         if (client == null) {
             return;
@@ -394,12 +397,19 @@ public class FileMenuBar extends JMenuBar {
         if (fileName == null) {
             return;
         }
+        if (busy) {
+            return;
+        }
         runFileOperation("导出当前结果",
                 service -> service.exportCurrentResult(fileName, currentResult),
-                result -> { /* 导出成功不清除未保存标记 */ });
+                result -> { /* 导出成功不清除未保存标记 */ },
+                false, StatusSpec.export(fileName));
     }
 
     private void downloadAllData() {
+        if (busy) {
+            return; // 防止下载过程中重复点击产生重复请求
+        }
         SocketClient client = requireConnectedClient();
         if (client == null) {
             return;
@@ -409,9 +419,60 @@ public class FileMenuBar extends JMenuBar {
         if (fileName == null) {
             return;
         }
+        if (busy) {
+            return;
+        }
         runFileOperation("下载全部资料",
                 service -> service.exportAllData(fileName),
-                result -> { /* 导出成功不清除未保存标记 */ });
+                result -> { /* 导出成功不清除未保存标记 */ },
+                false, StatusSpec.download(fileName));
+    }
+
+    /**
+     * 导出/下载等非保存操作的状态文案配置，用于把“处理中”状态更新为明确结果
+     * （成功含实际文件名、失败含原因、超时单独提示），且不改变未保存标记。
+     */
+    private static final class StatusSpec {
+        private final String successPrefix;
+        private final String failurePrefix;
+        private final String timeoutText;
+        private final String fallbackFileName;
+
+        private StatusSpec(String successPrefix, String failurePrefix,
+                           String timeoutText, String fallbackFileName) {
+            this.successPrefix = successPrefix;
+            this.failurePrefix = failurePrefix;
+            this.timeoutText = timeoutText;
+            this.fallbackFileName = fallbackFileName;
+        }
+
+        static StatusSpec export(String fileName) {
+            return new StatusSpec("导出成功", "导出失败", "导出超时，请重试", fileName);
+        }
+
+        static StatusSpec download(String fileName) {
+            return new StatusSpec("下载资料成功", "下载资料失败", "下载超时，请重试", fileName);
+        }
+
+        String successText(SocketClient.FileResult result) {
+            String name = result == null ? null : result.fileName();
+            if (name == null || name.isBlank()) {
+                name = fallbackFileName;
+            }
+            return name == null || name.isBlank()
+                    ? successPrefix : successPrefix + "：" + name.trim();
+        }
+
+        String failureText(String reason, boolean timeout) {
+            if (timeout) {
+                return timeoutText;
+            }
+            String text = reason == null || reason.isBlank() ? "" : reason.trim();
+            if (text.isEmpty()) {
+                return failurePrefix + "，请稍后重试";
+            }
+            return text.contains(failurePrefix) ? text : failurePrefix + "：" + text;
+        }
     }
 
     /**
@@ -419,12 +480,26 @@ public class FileMenuBar extends JMenuBar {
      */
     private void runFileOperation(String action, FileTask task,
                                   java.util.function.Consumer<SocketClient.FileResult> onSuccess) {
-        runFileOperation(action, task, onSuccess, false);
+        runFileOperation(action, task, onSuccess, false, null);
     }
 
     private void runFileOperation(String action, FileTask task,
                                   java.util.function.Consumer<SocketClient.FileResult> onSuccess,
                                   boolean saving) {
+        runFileOperation(action, task, onSuccess, saving, null);
+    }
+
+    /**
+     * 统一后台执行文件操作：显示处理中状态 -> 发送请求 -> invokeLater 更新状态并提示 -> 成功后重新 QUERY。
+     *
+     * <p>成功、失败、异常、超时四类分支都在 finally 中恢复菜单可用状态并离开“处理中”，
+     * 避免导出/下载后按钮一直禁用或状态一直停留在“导出当前结果中...”。
+     * {@code status} 用于导出、下载等需要把结果（含文件名/原因）展示到文件状态的操作；
+     * 为 null 时操作结束后恢复真实的未保存状态。</p>
+     */
+    private void runFileOperation(String action, FileTask task,
+                                  java.util.function.Consumer<SocketClient.FileResult> onSuccess,
+                                  boolean saving, StatusSpec status) {
         SocketClient client = context.getSocketClient();
         if (client == null || !client.isConnected()) {
             DialogUtil.showConnectFirst(context.getDialogParent());
@@ -439,29 +514,50 @@ public class FileMenuBar extends JMenuBar {
 
         Thread worker = new Thread(() -> {
             SocketClient.FileResult result = null;
+            ClientFileService.FileException fileException = null;
             String error = null;
             try {
                 result = task.execute(new ClientFileService(client, sessionIdSupplier));
             } catch (ClientFileService.FileException e) {
+                fileException = e;
                 error = e.getMessage();
             } catch (RuntimeException e) {
-                error = action + "失败，请稍后重试";
+                error = "网络连接异常，请稍后重试";
             }
             SocketClient.FileResult finalResult = result;
+            ClientFileService.FileException finalFileException = fileException;
             String finalError = error;
             SwingUtilities.invokeLater(() -> {
-                setMenuBusy(false);
-                if (finalError != null) {
-                    // 操作失败：保留原有数据与未保存标记
-                    applyState(saving ? FileState.SAVE_FAILED : fileState);
-                    DialogUtil.showOperationFailed(context.getDialogParent(), finalError);
-                    return;
+                try {
+                    if (finalError != null) {
+                        // 操作失败：保留原有数据与未保存标记
+                        if (saving) {
+                            applyState(FileState.SAVE_FAILED);
+                        } else if (status != null) {
+                            context.setFileStatusText(status.failureText(
+                                    finalError, finalFileException != null && finalFileException.isTimeout()));
+                        } else {
+                            applyState(fileState);
+                        }
+                        DialogUtil.showOperationFailed(context.getDialogParent(), finalError);
+                        return;
+                    }
+                    onSuccess.accept(finalResult);
+                    if (!saving) {
+                        if (status != null) {
+                            context.setFileStatusText(status.successText(finalResult));
+                        } else {
+                            applyState(fileState);
+                        }
+                    }
+                    String message = finalResult.message() == null || finalResult.message().isBlank()
+                            ? action + "成功" : finalResult.message();
+                    DialogUtil.showOperationSuccess(context.getDialogParent(), message);
+                    context.refreshAfterFileOperation();
+                } finally {
+                    // 无论成功、失败、异常或超时，均恢复菜单按钮并离开“处理中”状态
+                    setMenuBusy(false);
                 }
-                onSuccess.accept(finalResult);
-                String message = finalResult.message() == null || finalResult.message().isBlank()
-                        ? action + "成功" : finalResult.message();
-                DialogUtil.showOperationSuccess(context.getDialogParent(), message);
-                context.refreshAfterFileOperation();
             });
         }, "fish-file-operation-thread");
         worker.setDaemon(true);
