@@ -65,6 +65,8 @@
 | 消息类型 | 方向 | 功能 |
 |---|---|---|
 | CONNECT | 客户端 → 服务器 | 建立连接并进行初始握手 |
+| LOGIN | 客户端 → 服务器 | 用户登录 |
+| LOGOUT | 客户端 → 服务器 | 用户退出登录 |
 | QUERY | 客户端 → 服务器 | 组合查询鱼类资料 |
 | GET_DETAIL | 客户端 → 服务器 | 获取单条鱼类详情 |
 | ADD | 客户端 → 服务器 | 新增鱼类资料 |
@@ -79,6 +81,7 @@
 | SAVE_AS | 客户端 → 服务器 | 另存为新文件 |
 | BACKUP | 客户端 → 服务器 | 备份当前数据 |
 | RESTORE | 客户端 → 服务器 | 从备份恢复数据 |
+| VIEW_LOGS | 客户端 → 服务器 | 查询服务器操作日志（仅 ADMIN） |
 
 
 ## 6. CONNECT，建立连接
@@ -628,7 +631,203 @@ data/
 恢复前先校验文件，校验成功后才替换当前工作数据；恢复失败时原数据不变。
 恢复只替换内存中的当前工作数据，客户端显示未保存标记，用户确认后再执行 SAVE。
 
-## 18. 接口变更要求
+## 18. LOGIN，登录
+
+### 18.1 角色和权限
+
+系统设置 USER、ADMIN 两种角色：
+
+| 角色 | 说明 |
+|---|---|
+| USER | 普通用户，进行资料查询和协作 |
+| ADMIN | 管理员，拥有完整管理权限 |
+
+权限矩阵：
+
+| 功能 | USER | ADMIN |
+|---|---:|---:|
+| 登录和退出 | 允许 | 允许 |
+| 查询鱼类 | 允许 | 允许 |
+| 查看详情、图片和对比 | 允许 | 允许 |
+| 聊天和批注 | 允许 | 允许 |
+| 新增鱼类 | 不允许 | 允许 |
+| 修改鱼类 | 不允许 | 允许 |
+| 删除鱼类 | 不允许 | 允许 |
+| 打开、保存和另存为 | 不允许 | 允许 |
+| 备份和恢复 | 不允许 | 允许 |
+| 导出全部数据 | 不允许 | 允许 |
+| 查看服务器日志 | 不允许 | 允许 |
+
+权限由服务器判断。客户端隐藏按钮只用于改善体验，不能代替服务器端权限校验。
+
+必须校验权限的接口：ADD、UPDATE、DELETE、OPEN、SAVE、SAVE_AS、BACKUP、RESTORE、EXPORT、VIEW_LOGS。
+调用这些接口时 data 中必须携带 sessionId，服务器按以下流程校验：
+
+~~~text
+读取 sessionId
+→ 检查会话是否存在
+→ 检查会话是否有效
+→ 获取当前角色
+→ 判断是否拥有当前权限
+→ 有权限则执行
+→ 无权限返回 403
+~~~
+
+未携带 sessionId 或会话失效时返回 401：
+
+~~~json
+{
+  "code": 401,
+  "message": "未登录或会话已失效，请重新登录",
+  "data": null
+}
+~~~
+
+角色没有权限时返回 403：
+
+~~~json
+{
+  "code": 403,
+  "message": "当前角色没有执行该操作的权限",
+  "data": null
+}
+~~~
+
+### 18.2 登录请求
+
+初始账号（密码只保存在 data/users.json 的 SHA-256 哈希中，服务器不保存明文密码）：
+
+| 用户名 | 密码 | 角色 |
+|---|---|---|
+| admin | admin123 | ADMIN |
+| student | 123456 | USER |
+
+客户端请求：
+
+~~~json
+{
+  "type": "LOGIN",
+  "data": {
+    "username": "student",
+    "password": "123456"
+  }
+}
+~~~
+
+成功响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "登录成功",
+  "data": {
+    "sessionId": "S001",
+    "clientId": "C001",
+    "username": "student",
+    "nickname": "学生",
+    "role": "USER",
+    "permissions": [
+      "QUERY",
+      "GET_DETAIL",
+      "CHAT",
+      "ANNOTATION",
+      "REFRESH"
+    ]
+  }
+}
+~~~
+
+失败响应：
+
+~~~json
+{
+  "code": 401,
+  "message": "用户名或密码错误",
+  "data": null
+}
+~~~
+
+- 用户名或密码错误返回 401
+- enabled 为 false 的账号登录返回 403（账号已被禁用）
+- 同一连接重复登录时旧会话自动失效
+
+## 19. LOGOUT，退出登录
+
+客户端请求：
+
+~~~json
+{
+  "type": "LOGOUT",
+  "data": {
+    "sessionId": "S001"
+  }
+}
+~~~
+
+成功响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "退出成功",
+  "data": null
+}
+~~~
+
+退出后服务器删除会话，原 sessionId 不能继续调用需要权限的接口。
+重复退出同样返回 200（幂等）。
+
+## 20. VIEW_LOGS，查看服务器日志
+
+只有 ADMIN 可以调用，USER 调用时返回 403。
+
+客户端请求：
+
+~~~json
+{
+  "type": "VIEW_LOGS",
+  "data": {
+    "sessionId": "S002",
+    "date": "2026-12-28",
+    "keyword": "LOGIN",
+    "page": 1,
+    "pageSize": 50
+  }
+}
+~~~
+
+成功响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "日志查询成功",
+  "data": {
+    "total": 20,
+    "page": 1,
+    "pageSize": 50,
+    "records": [
+      "2026-12-28 10:30:00 INFO clientId=C001 username=student role=USER action=LOGIN target=- result=SUCCESS note=-"
+    ]
+  }
+}
+~~~
+
+字段说明：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| date | String | 查询日期（yyyy-MM-dd），为空表示不限制 |
+| keyword | String | 关键词，不区分大小写包含匹配，为空表示不限制 |
+| page | int | 页码，从 1 开始，缺省为 1 |
+| pageSize | int | 每页条数，缺省为 50，最大 200 |
+| total | int | 匹配日志总数 |
+| records | String[] | 当前页日志行，最新的日志在前 |
+
+每条日志至少包含：时间、级别、clientId、username、角色、操作、目标、结果、说明。
+日志中不记录明文密码、passwordHash 和完整敏感 sessionId。
+
+## 21. 接口变更要求
 
 - 新增接口前必须通知前后端成员
 - 修改字段名时必须同步修改 common 和客户端、服务器

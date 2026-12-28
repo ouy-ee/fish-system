@@ -1,9 +1,13 @@
 package com.fish.server;
 
+import com.fish.server.auth.AuthService;
+import com.fish.server.auth.SessionManager;
 import com.fish.server.config.ServerConfig;
+import com.fish.server.log.LogQueryService;
 import com.fish.server.network.ClientHandler;
 import com.fish.server.network.ClientSessionManager;
 import com.fish.server.repository.FishFileRepository;
+import com.fish.server.repository.UserRepository;
 import com.fish.server.service.AnnotationService;
 import com.fish.server.service.ChatService;
 import com.fish.server.service.FileService;
@@ -17,8 +21,8 @@ import java.net.Socket;
 /**
  * 服务器启动入口。
  * 启动流程：
- * 创建日志目录 -> 启动日志系统 -> 加载鱼类数据 -> 监听 8888 -> 循环 accept()
- * -> 为每个客户端创建 ClientHandler 线程 -> 继续等待下一个客户端。
+ * 创建日志目录 -> 启动日志系统 -> 加载鱼类数据 -> 加载用户数据
+ * -> 监听 8888 -> 循环 accept() -> 为每个客户端创建 ClientHandler 线程 -> 继续等待下一个客户端。
  */
 public class ServerApplication {
 
@@ -47,12 +51,24 @@ public class ServerApplication {
             return;
         }
 
-        // 4. 创建聊天服务和批注服务，供所有 ClientHandler 共享
+        // 4. 加载用户数据，用户名重复或格式错误时退出
+        UserRepository userRepository = new UserRepository();
+        try {
+            userRepository.load();
+            ServerLogger.info("用户数据加载成功，共 " + userRepository.count() + " 个用户");
+        } catch (IOException e) {
+            ServerLogger.error("用户数据加载失败，请检查 " + ServerConfig.USERS_FILE, e);
+            return;
+        }
+
+        // 5. 创建聊天、批注、认证和日志查询服务，供所有 ClientHandler 共享
         ClientSessionManager sessionManager = ClientSessionManager.getInstance();
         ChatService chatService = new ChatService(sessionManager);
         AnnotationService annotationService = new AnnotationService(repository);
+        AuthService authService = new AuthService(userRepository, SessionManager.getInstance());
+        LogQueryService logQueryService = new LogQueryService();
 
-        // 5. 创建 ServerSocket，监听默认端口
+        // 6. 创建 ServerSocket，监听默认端口
         ServerSocket serverSocket;
         try {
             serverSocket = new ServerSocket(ServerConfig.DEFAULT_PORT);
@@ -65,11 +81,12 @@ public class ServerApplication {
         ServerLogger.info("服务器已启动，端口：" + ServerConfig.DEFAULT_PORT);
         ServerLogger.info("等待客户端连接...");
 
-        // 6. 循环等待客户端连接，服务器异常时记录日志，不直接结束程序
+        // 7. 循环等待客户端连接，服务器异常时记录日志，不直接结束程序
         while (true) {
             try {
                 Socket socket = serverSocket.accept();
-                ClientHandler handler = new ClientHandler(socket, fishService, fileService, chatService, annotationService);
+                ClientHandler handler = new ClientHandler(socket, fishService, fileService,
+                        chatService, annotationService, authService, logQueryService);
                 new Thread(handler, "client-handler-" + socket.getPort()).start();
             } catch (IOException e) {
                 ServerLogger.error("等待客户端连接异常", e);

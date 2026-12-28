@@ -6,7 +6,12 @@ import com.fish.common.model.QueryCondition;
 import com.fish.common.protocol.MessageType;
 import com.fish.common.protocol.Request;
 import com.fish.common.protocol.Response;
+import com.fish.server.auth.AuthService;
+import com.fish.server.auth.PermissionService;
+import com.fish.server.auth.SessionManager;
 import com.fish.server.config.ServerConfig;
+import com.fish.server.log.LogQueryService;
+import com.fish.server.model.Session;
 import com.fish.server.service.AnnotationService;
 import com.fish.server.service.ChatService;
 import com.fish.server.service.FileService;
@@ -27,16 +32,25 @@ import java.io.PrintWriter;
 import java.lang.reflect.Type;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 
 /**
  * 客户端连接处理器，每个客户端连接对应一个线程。
- * 支持 CONNECT 握手、QUERY/REFRESH 查询以及 ADD、UPDATE、DELETE 增删改，
+ * 支持 CONNECT 握手、LOGIN 登录、LOGOUT 退出和 VIEW_LOGS 日志查询，
+ * 支持 QUERY/REFRESH 查询以及 ADD、UPDATE、DELETE 增删改，
  * 支持 OPEN、SAVE、SAVE_AS、BACKUP、RESTORE、EXPORT 文件操作，
  * 支持 GET_DETAIL 详情、CHAT 聊天广播和 ANNOTATION 批注：
  * 读取一行 JSON -> 解析 Request -> 按 type 分发 -> 返回响应。
  * 聊天广播由服务器主动推送给所有在线客户端，本线程只负责读取该连接的输入流。
+ *
+ * 权限校验：ADD、UPDATE、DELETE、OPEN、SAVE、SAVE_AS、BACKUP、RESTORE、EXPORT、
+ * VIEW_LOGS 必须携带有效 sessionId 且角色拥有对应权限，
+ * 校验流程：读取 sessionId -> 检查会话是否存在 -> 检查会话是否有效 ->
+ * 获取当前角色 -> 判断是否拥有当前权限 -> 有权限则执行，无权限返回 403。
+ * 权限由服务器判断，客户端隐藏按钮不能代替服务器端权限校验。
  */
 public class ClientHandler implements Runnable {
 
@@ -48,6 +62,8 @@ public class ClientHandler implements Runnable {
     private final FileService fileService;
     private final ChatService chatService;
     private final AnnotationService annotationService;
+    private final AuthService authService;
+    private final LogQueryService logQueryService;
 
     /** 本连接 CONNECT 成功后分配的 clientId，未连接时为 null */
     private String clientId;
@@ -56,12 +72,15 @@ public class ClientHandler implements Runnable {
     private String nickname;
 
     public ClientHandler(Socket socket, FishService fishService, FileService fileService,
-                         ChatService chatService, AnnotationService annotationService) {
+                         ChatService chatService, AnnotationService annotationService,
+                         AuthService authService, LogQueryService logQueryService) {
         this.socket = socket;
         this.fishService = fishService;
         this.fileService = fileService;
         this.chatService = chatService;
         this.annotationService = annotationService;
+        this.authService = authService;
+        this.logQueryService = logQueryService;
     }
 
     /**
@@ -115,6 +134,8 @@ public class ClientHandler implements Runnable {
                 try {
                     switch (request.getType()) {
                         case CONNECT -> handleConnect(request, writer, address);
+                        case LOGIN -> handleLogin(request, writer, address);
+                        case LOGOUT -> handleLogout(request, writer, address);
                         case QUERY -> handleQuery(request, writer, address);
                         case GET_DETAIL -> handleGetDetail(request, writer, address);
                         case ADD -> handleAdd(request, writer, address);
@@ -129,6 +150,7 @@ public class ClientHandler implements Runnable {
                         case REFRESH -> handleRefresh(request, writer, address);
                         case CHAT -> handleChat(request, writer, address);
                         case ANNOTATION -> handleAnnotation(request, writer, address);
+                        case VIEW_LOGS -> handleViewLogs(request, writer, address);
                         default -> {
                             ServerLogger.warn("收到不支持的消息类型 address=" + address + " type=" + request.getType());
                             send(writer, new Response<>(ServerConfig.BAD_REQUEST, "不支持的消息类型：" + request.getType(), null));
@@ -154,8 +176,9 @@ public class ClientHandler implements Runnable {
             ServerLogger.error("处理客户端消息异常 clientId=" + clientId + " address=" + address, e);
             OperationLogService.log(clientId, "ERROR", null, "FAILED");
         } finally {
-            // 释放连接并从在线客户端列表移除
+            // 释放连接并从在线客户端列表移除，同时销毁该连接的登录会话
             ClientSessionManager.getInstance().remove(clientId);
+            SessionManager.getInstance().destroyByClientId(clientId);
         }
     }
 
@@ -186,6 +209,120 @@ public class ClientHandler implements Runnable {
 
         ConnectData data = new ConnectData(ServerConfig.SERVER_NAME, ServerConfig.SERVER_VERSION, clientId);
         send(writer, new Response<>(SystemConstants.SUCCESS, "连接成功", data));
+    }
+
+    /**
+     * 处理 LOGIN 登录：解析 username、password -> AuthService 校验并创建会话。
+     * 密码只传给 AuthService 做哈希比对，不写入任何日志。
+     * 登录成功返回 sessionId、clientId、username、nickname、role 和 permissions。
+     */
+    private void handleLogin(Request request, PrintWriter writer, String address) {
+        String username = getString(request.getData(), "username");
+        String password = request.getData() == null || request.getData().get("password") == null
+                ? null : String.valueOf(request.getData().get("password"));
+        send(writer, authService.login(username, password, clientId));
+    }
+
+    /**
+     * 处理 LOGOUT 退出登录：销毁会话，退出后原 sessionId 不能继续调用需要权限的接口。
+     */
+    private void handleLogout(Request request, PrintWriter writer, String address) {
+        String sessionId = getString(request.getData(), "sessionId");
+        if (sessionId.isEmpty()) {
+            ServerLogger.warn("退出登录 sessionId 为空 address=" + address);
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "sessionId 不能为空", null));
+            return;
+        }
+        send(writer, authService.logout(sessionId));
+    }
+
+    /**
+     * 处理 VIEW_LOGS 日志查询：校验 ADMIN 权限 -> 解析 date、keyword、page、pageSize
+     * -> LogQueryService 按日期和关键词分页查询。
+     * 只有 ADMIN 可以调用，USER 调用时返回 403。
+     */
+    private void handleViewLogs(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_VIEW_LOGS) == null) {
+            return;
+        }
+
+        String date = getString(request.getData(), "date");
+        if (!date.isEmpty()) {
+            try {
+                LocalDate.parse(date);
+            } catch (DateTimeParseException e) {
+                ServerLogger.warn("日志查询日期格式错误 address=" + address + " date=" + date);
+                send(writer, new Response<>(ServerConfig.BAD_REQUEST, "日期格式必须为 yyyy-MM-dd", null));
+                return;
+            }
+        }
+        String keyword = getString(request.getData(), "keyword");
+        int page = parseInt(request.getData(), "page", 1, Integer.MAX_VALUE);
+        int pageSize = parseInt(request.getData(), "pageSize", LogQueryService.DEFAULT_PAGE_SIZE,
+                LogQueryService.MAX_PAGE_SIZE);
+        if (page <= 0 || pageSize <= 0) {
+            ServerLogger.warn("日志查询分页参数错误 address=" + address + " page=" + page + " pageSize=" + pageSize);
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "page 和 pageSize 必须为正整数", null));
+            return;
+        }
+
+        Response<?> response = logQueryService.query(date, keyword, page, pageSize);
+        ServerLogger.info("日志查询成功 address=" + address + " date=" + (date.isEmpty() ? "-" : date)
+                + " keyword=" + (keyword.isEmpty() ? "-" : keyword) + " page=" + page);
+        OperationLogService.log(clientId, "VIEW_LOGS", date.isEmpty() ? null : date, "SUCCESS");
+        send(writer, response);
+    }
+
+    /**
+     * 校验管理类请求权限，流程与《第六阶段任务》第 6 节一致：
+     * 读取 sessionId -> 检查会话是否存在 -> 检查会话是否有效 -> 获取当前角色
+     * -> 判断是否拥有当前权限 -> 有权限则执行，无权限返回 403。
+     *
+     * @param permission 当前操作需要的权限，例如 PermissionService.PERM_ADD
+     * @return 校验通过返回会话；未登录返回 401、无权限返回 403，此时返回 null
+     */
+    private Session requirePermission(Request request, PrintWriter writer, String address, String permission) {
+        String sessionId = getString(request.getData(), "sessionId");
+        Session session = authService.getValidSession(sessionId);
+        if (session == null) {
+            ServerLogger.warn("未登录或会话失效，拒绝访问 address=" + address + " permission=" + permission);
+            OperationLogService.logDenied(clientId, null, null, permission, "未登录或会话已失效");
+            send(writer, new Response<>(ServerConfig.UNAUTHORIZED, "未登录或会话已失效，请重新登录", null));
+            return null;
+        }
+        if (!authService.hasPermission(session.getRole(), permission)) {
+            ServerLogger.warn("无权限访问 address=" + address + " username=" + session.getUsername()
+                    + " role=" + session.getRole() + " permission=" + permission);
+            String logClientId = session.getClientId() != null ? session.getClientId() : clientId;
+            OperationLogService.logDenied(logClientId, session.getUsername(), session.getRole(),
+                    permission, "当前角色没有执行该操作的权限");
+            send(writer, new Response<>(ServerConfig.FORBIDDEN, "当前角色没有执行该操作的权限", null));
+            return null;
+        }
+        return session;
+    }
+
+    /**
+     * 解析正整数参数。字段缺失时返回 defaultValue，格式非法时返回 0（由调用方按参数错误处理）。
+     * 注意 Gson 把 JSON 数字解析为 Double，例如 1 会变成 1.0，因此不能直接用 Integer.parseInt。
+     */
+    private int parseInt(Map<String, Object> data, String key, int defaultValue, int max) {
+        Object raw = data == null ? null : data.get(key);
+        if (raw == null) {
+            return defaultValue;
+        }
+        if (raw instanceof Number number) {
+            return Math.min(number.intValue(), max);
+        }
+        String value = String.valueOf(raw).trim();
+        if (value.isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            return Math.min(Integer.parseInt(value), max);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /**
@@ -220,9 +357,12 @@ public class ClientHandler implements Runnable {
     }
 
     /**
-     * 处理 ADD 新增：解析 data.fish -> 调用 addFish -> 返回统一响应。
+     * 处理 ADD 新增：校验 ADD 权限 -> 解析 data.fish -> 调用 addFish -> 返回统一响应。
      */
     private void handleAdd(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_ADD) == null) {
+            return;
+        }
         Fish fish;
         try {
             fish = parseFish(request.getData());
@@ -235,9 +375,12 @@ public class ClientHandler implements Runnable {
     }
 
     /**
-     * 处理 UPDATE 修改：解析 data.fish -> 调用 updateFish -> 返回统一响应。
+     * 处理 UPDATE 修改：校验 UPDATE 权限 -> 解析 data.fish -> 调用 updateFish -> 返回统一响应。
      */
     private void handleUpdate(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_UPDATE) == null) {
+            return;
+        }
         Fish fish;
         try {
             fish = parseFish(request.getData());
@@ -250,59 +393,81 @@ public class ClientHandler implements Runnable {
     }
 
     /**
-     * 处理 DELETE 删除：解析 data.id -> 调用 deleteFish -> 返回统一响应。
+     * 处理 DELETE 删除：校验 DELETE 权限 -> 解析 data.id -> 调用 deleteFish -> 返回统一响应。
      */
     private void handleDelete(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_DELETE) == null) {
+            return;
+        }
         String id = getString(request.getData(), "id");
         send(writer, fishService.deleteFish(id, clientId));
     }
 
     /**
-     * 处理 OPEN 打开：解析 data.fileName -> 调用 FileService.open -> 返回统一响应。
+     * 处理 OPEN 打开：校验 OPEN 权限 -> 解析 data.fileName -> 调用 FileService.open -> 返回统一响应。
      * 文件名和文件内容都由 FileService 校验，读取失败时服务器工作数据保持不变。
      */
     private void handleOpen(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_OPEN) == null) {
+            return;
+        }
         String fileName = getString(request.getData(), "fileName");
         send(writer, fileService.open(fileName, clientId));
     }
 
     /**
-     * 处理 SAVE 保存：解析 data.fileName -> 调用 FileService.save -> 返回统一响应。
+     * 处理 SAVE 保存：校验 SAVE 权限 -> 解析 data.fileName -> 调用 FileService.save -> 返回统一响应。
      */
     private void handleSave(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_SAVE) == null) {
+            return;
+        }
         String fileName = getString(request.getData(), "fileName");
         send(writer, fileService.save(fileName, clientId));
     }
 
     /**
-     * 处理 SAVE_AS 另存为：解析 data.fileName -> 调用 FileService.saveAs -> 返回统一响应。
+     * 处理 SAVE_AS 另存为：校验 SAVE_AS 权限 -> 解析 data.fileName -> 调用 FileService.saveAs -> 返回统一响应。
      */
     private void handleSaveAs(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_SAVE_AS) == null) {
+            return;
+        }
         String fileName = getString(request.getData(), "fileName");
         send(writer, fileService.saveAs(fileName, clientId));
     }
 
     /**
-     * 处理 BACKUP 备份：无参数，直接调用 FileService.backup -> 返回统一响应。
+     * 处理 BACKUP 备份：校验 BACKUP 权限 -> 调用 FileService.backup -> 返回统一响应。
      */
     private void handleBackup(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_BACKUP) == null) {
+            return;
+        }
         send(writer, fileService.backup(clientId));
     }
 
     /**
-     * 处理 RESTORE 恢复：解析 data.fileName -> 调用 FileService.restore -> 返回统一响应。
+     * 处理 RESTORE 恢复：校验 RESTORE 权限 -> 解析 data.fileName -> 调用 FileService.restore -> 返回统一响应。
      * 备份文件校验失败时服务器工作数据保持不变。
      */
     private void handleRestore(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_RESTORE) == null) {
+            return;
+        }
         String fileName = getString(request.getData(), "fileName");
         send(writer, fileService.restore(fileName, clientId));
     }
 
     /**
-     * 处理 EXPORT 导出：解析 data.scope、data.fileName、data.fishList -> 调用 FileService.export。
+     * 处理 EXPORT 导出：校验 EXPORT 权限 -> 解析 data.scope、data.fileName、data.fishList
+     * -> 调用 FileService.export。
      * fishList 只对 CURRENT_RESULT 有意义，由客户端提供当前查询结果。
      */
     private void handleExport(Request request, PrintWriter writer, String address) {
+        if (requirePermission(request, writer, address, PermissionService.PERM_EXPORT) == null) {
+            return;
+        }
         String scope = getString(request.getData(), "scope");
         String fileName = getString(request.getData(), "fileName");
         List<Fish> fishList;

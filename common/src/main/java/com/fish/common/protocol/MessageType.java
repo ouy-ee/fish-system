@@ -2,6 +2,8 @@ package com.fish.common.protocol;
 
 public enum MessageType {
     CONNECT,
+    LOGIN,
+    LOGOUT,
     QUERY,
     GET_DETAIL,
     ADD,
@@ -15,5 +17,6 @@ public enum MessageType {
     EXPORT,
     REFRESH,
     CHAT,
-    ANNOTATION
+    ANNOTATION,
+    VIEW_LOGS
 }
