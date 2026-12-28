@@ -25,6 +25,9 @@ import java.util.stream.Collectors;
  */
 public class FishService {
 
+    /** 排序字段：鱼类编号 */
+    private static final String SORT_FIELD_ID = "id";
+    /** 排序字段：最大体长 */
     private static final String SORT_FIELD_MAX_LENGTH = "maxLengthCm";
 
     private final FishRepository repository;
@@ -84,9 +87,10 @@ public class FishService {
         String sortField = normalize(condition.getSortField());
         String sortOrder = normalize(condition.getSortOrder());
 
-        // 校验排序参数
+        // 校验排序参数：排序字段只允许 id 或 maxLengthCm（忽略大小写），空字符串表示不排序
         boolean sortRequested = !sortField.isEmpty();
-        if (sortRequested && !SORT_FIELD_MAX_LENGTH.equalsIgnoreCase(sortField)) {
+        if (sortRequested && !SORT_FIELD_ID.equalsIgnoreCase(sortField)
+                && !SORT_FIELD_MAX_LENGTH.equalsIgnoreCase(sortField)) {
             throw new IllegalArgumentException("不支持的排序字段：" + condition.getSortField());
         }
         if (!sortOrder.isEmpty() && !"ASC".equalsIgnoreCase(sortOrder) && !"DESC".equalsIgnoreCase(sortOrder)) {
@@ -103,7 +107,11 @@ public class FishService {
         // 排序：不改变原始列表顺序，只排序结果列表
         if (sortRequested) {
             boolean asc = !"DESC".equalsIgnoreCase(sortOrder);
-            result.sort(lengthComparator(asc));
+            if (SORT_FIELD_ID.equalsIgnoreCase(sortField)) {
+                result.sort(idComparator(asc));
+            } else {
+                result.sort(lengthComparator(asc));
+            }
         }
         return result;
     }
@@ -237,6 +245,31 @@ public class FishService {
      */
     private boolean matchesHabitat(Fish fish, String habitat) {
         return habitat.isEmpty() || (fish.getHabitat() != null && fish.getHabitat().equals(habitat));
+    }
+
+    /**
+     * id 字典序排序，ASC 从小到大、DESC 从大到小，空 id 始终放在最后。
+     * 项目 id 为 F0001、F0002 定长格式，字典序与数值序一致；
+     * 比较时忽略首尾空格与大小写，空白 id 与 null 同样视为空。
+     */
+    private Comparator<Fish> idComparator(boolean asc) {
+        Comparator<String> valueComparator = asc
+                ? Comparator.naturalOrder()
+                : Comparator.reverseOrder();
+        return Comparator.comparing(fish -> normalizeId(fish.getId()),
+                Comparator.nullsLast(valueComparator));
+    }
+
+    /**
+     * id 排序前归一化：去除首尾空格并转小写；null 或空白 id 归一化为 null，
+     * 由 nullsLast 统一放到最后。
+     */
+    private String normalizeId(String id) {
+        if (id == null) {
+            return null;
+        }
+        String trimmed = id.trim();
+        return trimmed.isEmpty() ? null : trimmed.toLowerCase(Locale.ROOT);
     }
 
     /**
