@@ -3,6 +3,7 @@ package com.fish.client.ui;
 import com.fish.client.auth.SessionContext;
 import com.fish.client.network.SocketClient;
 import com.fish.client.service.AuthClientService;
+import com.fish.client.ui.util.UIStyle;
 import com.fish.client.util.DialogUtil;
 
 import javax.swing.*;
@@ -11,24 +12,33 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
 /**
- * 登录窗口：输入用户名和密码连接服务器并完成 LOGIN。
+ * 登录窗口：选择角色并输入用户名和密码连接服务器并完成 LOGIN。
  *
  * <p>仅在登录成功后才创建并显示 {@link MainFrame}；登录失败显示服务端返回的中文提示
  * （401 用户名或密码错误、403 账号已被禁用、400 参数错误），允许修改后重试。
- * 昵称可选，留空时以 CONNECT 登记的 username 作为聊天与批注昵称。</p>
+ * 表单按角色、用户名、密码顺序排列；CONNECT 登记昵称默认取用户名。
+ * 角色选择为界面字段，实际权限以服务端账号角色为准。</p>
+ *
+ * <p>界面为居中的简洁白色圆角登录卡片，仅保留登录所需字段与按钮；
+ * 输入框获得焦点显示主色描边，回车可登录，所有悬浮提示标签均已移除。</p>
  */
 public class LoginFrame extends JFrame {
 
+    private static final int FIELD_WIDTH = 360;
+
+    private final JComboBox<String> roleCombo = new JComboBox<>(new String[]{"管理员", "用户"});
     private final JTextField usernameField = new JTextField(18);
     private final JPasswordField passwordField = new JPasswordField(18);
-    private final JTextField nicknameField = new JTextField(18);
-    private final JButton loginButton = new JButton("登录");
-    private final JLabel statusLabel = new JLabel("请输入账号密码后登录", SwingConstants.CENTER);
+    private final JButton loginButton = UIStyle.primaryButton("登录");
+    private final JLabel statusLabel = new JLabel("请输入账号密码后登录");
+    private final JLabel serverAddressLabel = new JLabel("服务器  "
+            + SocketClient.DEFAULT_HOST + ":" + SocketClient.DEFAULT_PORT);
 
     private volatile boolean loggingIn;
 
     public LoginFrame() {
         super("海洋鱼类信息管理系统 - 登录");
+        UIStyle.installGlobalStyle();
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         setResizable(false);
         setContentPane(createContentPane());
@@ -45,70 +55,111 @@ public class LoginFrame extends JFrame {
                 System.exit(0);
             }
         });
+
+        // 默认焦点落在角色选择框，Tab 顺序：角色 -> 用户名 -> 密码 -> 登录
+        SwingUtilities.invokeLater(roleCombo::requestFocusInWindow);
     }
 
     private JPanel createContentPane() {
-        JPanel root = new JPanel(new BorderLayout(12, 12));
-        root.setBorder(BorderFactory.createEmptyBorder(20, 28, 18, 28));
-        root.add(createTitlePanel(), BorderLayout.NORTH);
-        root.add(createFormPanel(), BorderLayout.CENTER);
-        root.add(statusLabel, BorderLayout.SOUTH);
+        JPanel root = new LoginBackdrop();
+        root.setLayout(new GridBagLayout());
+        root.setBorder(BorderFactory.createEmptyBorder(24, 24, 24, 24));
+        root.setPreferredSize(new Dimension(560, 600));
+        root.add(new LoginCard(createFormPanel()));
         return root;
     }
 
-    private JPanel createTitlePanel() {
-        JPanel panel = new JPanel(new BorderLayout(4, 4));
-        JLabel title = new JLabel("海洋鱼类信息管理系统");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 22f));
-        title.setForeground(new Color(24, 78, 119));
-        JLabel subtitle = new JLabel("请使用分配的用户名和密码登录（服务器 127.0.0.1:8888）");
-        subtitle.setForeground(new Color(95, 99, 104));
-        panel.add(title, BorderLayout.NORTH);
-        panel.add(subtitle, BorderLayout.SOUTH);
-        return panel;
+    private JPanel createFormPanel() {
+        JPanel form = new JPanel();
+        form.setOpaque(false);
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+        form.setBorder(BorderFactory.createEmptyBorder(40, 44, 32, 44));
+        form.setPreferredSize(new Dimension(FIELD_WIDTH + 88, 510));
+
+        JLabel title = new JLabel("欢迎登录");
+        title.setFont(UIStyle.font(27, Font.BOLD));
+        title.setForeground(UIStyle.TEXT);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel subtitle = new JLabel("登录后管理鱼类资料、协作沟通与数据文件");
+        subtitle.setFont(UIStyle.font(12, Font.PLAIN));
+        subtitle.setForeground(UIStyle.TEXT_SECONDARY);
+        subtitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        UIStyle.styleText(usernameField, 14, 10);
+        UIStyle.styleText(passwordField, 14, 10);
+        UIStyle.styleCombo(roleCombo);
+        passwordField.setEchoChar('\u2022');
+        for (JTextField field : new JTextField[]{usernameField, passwordField}) {
+            field.setAlignmentX(Component.LEFT_ALIGNMENT);
+            field.setPreferredSize(new Dimension(FIELD_WIDTH, 42));
+            field.setMaximumSize(new Dimension(FIELD_WIDTH, 42));
+        }
+        roleCombo.setAlignmentX(Component.LEFT_ALIGNMENT);
+        roleCombo.setPreferredSize(new Dimension(FIELD_WIDTH, 42));
+        roleCombo.setMaximumSize(new Dimension(FIELD_WIDTH, 42));
+
+        JPanel roleBlock = fieldBlock("角色", true, roleCombo);
+        JPanel usernameBlock = fieldBlock("用户名", true, usernameField);
+        JPanel passwordBlock = fieldBlock("密码", true, passwordField);
+
+        loginButton.setFont(UIStyle.font(14, Font.BOLD));
+        loginButton.setBorder(BorderFactory.createEmptyBorder(11, 18, 11, 18));
+        loginButton.setAlignmentX(Component.LEFT_ALIGNMENT);
+        loginButton.setPreferredSize(new Dimension(FIELD_WIDTH, 46));
+        loginButton.setMaximumSize(new Dimension(FIELD_WIDTH, 46));
+        loginButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+        statusLabel.setFont(UIStyle.font(12, Font.PLAIN));
+        statusLabel.setForeground(UIStyle.TEXT_SECONDARY);
+        statusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        statusLabel.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
+        statusLabel.setMaximumSize(new Dimension(FIELD_WIDTH, 30));
+
+        serverAddressLabel.setFont(UIStyle.font(11, Font.PLAIN));
+        serverAddressLabel.setForeground(UIStyle.TEXT_SECONDARY);
+        serverAddressLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        serverAddressLabel.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0));
+        serverAddressLabel.setMaximumSize(new Dimension(FIELD_WIDTH, 24));
+
+        form.add(title);
+        form.add(Box.createVerticalStrut(6));
+        form.add(subtitle);
+        form.add(Box.createVerticalStrut(26));
+        form.add(roleBlock);
+        form.add(Box.createVerticalStrut(14));
+        form.add(usernameBlock);
+        form.add(Box.createVerticalStrut(14));
+        form.add(passwordBlock);
+        form.add(Box.createVerticalStrut(20));
+        form.add(loginButton);
+        form.add(statusLabel);
+        form.add(serverAddressLabel);
+        return form;
     }
 
-    private JPanel createFormPanel() {
-        JPanel form = new JPanel(new GridBagLayout());
-        form.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(218, 225, 232)),
-                BorderFactory.createEmptyBorder(16, 20, 16, 20)));
-        GridBagConstraints c = new GridBagConstraints();
-        c.insets = new Insets(8, 8, 8, 8);
-        c.anchor = GridBagConstraints.WEST;
-        c.fill = GridBagConstraints.HORIZONTAL;
+    /** 顶部字段标签 + 输入控件的组合块。 */
+    private JPanel fieldBlock(String label, boolean required, JComponent field) {
+        JPanel block = new JPanel(new BorderLayout(0, 7));
+        block.setOpaque(false);
+        block.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        c.gridx = 0;
-        c.gridy = 0;
-        c.weightx = 0;
-        form.add(new JLabel("用户名："), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        form.add(usernameField, c);
-
-        c.gridx = 0;
-        c.gridy = 1;
-        c.weightx = 0;
-        form.add(new JLabel("密码："), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        form.add(passwordField, c);
-
-        c.gridx = 0;
-        c.gridy = 2;
-        c.weightx = 0;
-        form.add(new JLabel("昵称（可选）："), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        form.add(nicknameField, c);
-
-        c.gridx = 1;
-        c.gridy = 3;
-        c.fill = GridBagConstraints.NONE;
-        c.anchor = GridBagConstraints.EAST;
-        loginButton.setPreferredSize(new Dimension(120, 32));
-        form.add(loginButton, c);
-        return form;
+        JPanel labelRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        labelRow.setOpaque(false);
+        JLabel title = new JLabel(label);
+        title.setFont(UIStyle.font(13, Font.BOLD));
+        title.setForeground(UIStyle.TEXT);
+        labelRow.add(title);
+        if (required) {
+            JLabel star = new JLabel("*");
+            star.setFont(UIStyle.font(14, Font.BOLD));
+            star.setForeground(UIStyle.DANGER);
+            labelRow.add(star);
+        }
+        block.add(labelRow, BorderLayout.NORTH);
+        block.add(field, BorderLayout.CENTER);
+        block.setMaximumSize(new Dimension(FIELD_WIDTH, block.getPreferredSize().height));
+        return block;
     }
 
     private void attemptLogin() {
@@ -121,15 +172,11 @@ public class LoginFrame extends JFrame {
         if (loggingIn) {
             return;
         }
-        String nickname = nicknameField.getText().trim();
-        if (nickname.isEmpty()) {
-            nickname = username;
-        }
-        final String finalNickname = nickname;
+        final String finalNickname = username;
         loggingIn = true;
         loginButton.setEnabled(false);
         statusLabel.setText("正在连接并登录...");
-        statusLabel.setForeground(new Color(24, 78, 119));
+        statusLabel.setForeground(UIStyle.PRIMARY);
 
         Thread worker = new Thread(() -> loginInBackground(username, password, finalNickname),
                 "fish-login-thread");
@@ -172,7 +219,7 @@ public class LoginFrame extends JFrame {
             if (finalInfo == null) {
                 candidate.close();
                 statusLabel.setText(finalError == null ? "登录失败" : finalError);
-                statusLabel.setForeground(new Color(186, 48, 48));
+                statusLabel.setForeground(UIStyle.DANGER);
                 if (finalUnavailable) {
                     DialogUtil.showServerUnavailable(this);
                 } else {
@@ -190,16 +237,59 @@ public class LoginFrame extends JFrame {
         });
     }
 
+    /** 页面底色：干净的浅蓝灰渐变，无额外装饰。 */
+    private static class LoginBackdrop extends JPanel {
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setPaint(new GradientPaint(0, 0, UIStyle.color("#F8FBFC"),
+                        getWidth(), getHeight(), UIStyle.color("#EAF3F7")));
+                g2.fillRect(0, 0, getWidth(), getHeight());
+            } finally {
+                g2.dispose();
+            }
+        }
+    }
+
+    /** 承载登录表单的白色圆角卡片。 */
+    private static class LoginCard extends JPanel {
+        LoginCard(JComponent form) {
+            super(new BorderLayout());
+            setOpaque(false);
+            setBorder(null);
+            add(form, BorderLayout.CENTER);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+                g2.setColor(UIStyle.CARD_BG);
+                g2.fillRoundRect(0, 0, w - 1, h - 1, 18, 18);
+                g2.setColor(UIStyle.BORDER);
+                g2.drawRoundRect(0, 0, w - 1, h - 1, 18, 18);
+            } finally {
+                g2.dispose();
+            }
+            super.paintComponent(g);
+        }
+    }
+
+    public JComboBox<String> getRoleCombo() {
+        return roleCombo;
+    }
+
     public JTextField getUsernameField() {
         return usernameField;
     }
 
     public JPasswordField getPasswordField() {
         return passwordField;
-    }
-
-    public JTextField getNicknameField() {
-        return nicknameField;
     }
 
     public JButton getLoginButton() {

@@ -4,6 +4,7 @@ import com.fish.client.model.FishDetail;
 import com.fish.client.network.SocketClient;
 import com.fish.client.service.ClientFishService;
 import com.fish.client.ui.model.FishTableModel;
+import com.fish.client.ui.util.UIStyle;
 import com.fish.client.util.DialogUtil;
 import com.fish.client.util.ImageLoader;
 import com.fish.common.model.Fish;
@@ -31,9 +32,11 @@ public class ComparePanel extends JPanel {
 
     private final JComboBox<FishOption> firstCombo = new JComboBox<>();
     private final JComboBox<FishOption> secondCombo = new JComboBox<>();
-    private final JButton compareButton = new JButton("对比");
+    private final JButton compareButton = UIStyle.primaryButton("对比");
     private final CompareTableModel tableModel = new CompareTableModel();
     private final JTable table = new JTable(tableModel);
+    private final CardLayout resultCards = new CardLayout();
+    private final JPanel resultCardsPanel = new JPanel(resultCards);
     private final JLabel firstImageLabel = new JLabel(ImageLoader.PLACEHOLDER, SwingConstants.CENTER);
     private final JLabel secondImageLabel = new JLabel(ImageLoader.PLACEHOLDER, SwingConstants.CENTER);
 
@@ -46,8 +49,11 @@ public class ComparePanel extends JPanel {
 
     public ComparePanel(Supplier<SocketClient> socketClientSupplier) {
         this.socketClientSupplier = socketClientSupplier == null ? () -> null : socketClientSupplier;
-        setLayout(new BorderLayout(10, 10));
-        setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
+        UIStyle.styleCombo(firstCombo);
+        UIStyle.styleCombo(secondCombo);
+        setLayout(new BorderLayout(0, 14));
+        setBackground(UIStyle.PAGE_BG);
+        setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
         add(createSelectPanel(), BorderLayout.NORTH);
         add(createResultPanel(), BorderLayout.CENTER);
 
@@ -55,58 +61,114 @@ public class ComparePanel extends JPanel {
     }
 
     private JPanel createSelectPanel() {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(218, 225, 232)),
-                BorderFactory.createEmptyBorder(12, 14, 12, 14)));
-        GridBagConstraints c = new GridBagConstraints();
-        c.insets = new Insets(4, 8, 4, 8);
-        c.anchor = GridBagConstraints.WEST;
+        JPanel panel = UIStyle.card(new BorderLayout(), 14, 18, 14, 18);
+        JPanel fields = new JPanel(new GridBagLayout());
+        fields.setOpaque(false);
+        addSelectGroup(fields, 0, "第一条", firstCombo, 1.0);
+        addSelectGroup(fields, 1, "第二条", secondCombo, 1.0);
 
-        c.gridx = 0;
-        c.gridy = 0;
-        panel.add(new JLabel("第一条："), c);
-        c.gridx = 1;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.weightx = 1;
-        panel.add(firstCombo, c);
-
-        c.gridx = 2;
-        c.fill = GridBagConstraints.NONE;
-        c.weightx = 0;
-        panel.add(new JLabel("第二条："), c);
-        c.gridx = 3;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.weightx = 1;
-        panel.add(secondCombo, c);
-
-        c.gridx = 4;
-        c.fill = GridBagConstraints.NONE;
-        c.weightx = 0;
-        panel.add(compareButton, c);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        actions.setOpaque(false);
+        actions.setBorder(BorderFactory.createEmptyBorder(22, 12, 0, 0));
+        actions.add(compareButton);
+        GridBagConstraints actionConstraints = new GridBagConstraints();
+        actionConstraints.gridx = 2;
+        actionConstraints.gridy = 0;
+        actionConstraints.weightx = 0;
+        actionConstraints.fill = GridBagConstraints.HORIZONTAL;
+        actionConstraints.anchor = GridBagConstraints.SOUTH;
+        fields.add(actions, actionConstraints);
+        panel.add(fields, BorderLayout.CENTER);
         return panel;
     }
 
-    private JPanel createResultPanel() {
-        JPanel panel = new JPanel(new BorderLayout(8, 8));
+    private void addSelectGroup(JPanel panel, int x, String labelText,
+                                JComboBox<FishOption> combo, double weight) {
+        JPanel group = new JPanel(new BorderLayout(0, 6));
+        group.setOpaque(false);
+        JLabel label = new JLabel(labelText);
+        label.setFont(UIStyle.font(12, Font.BOLD));
+        label.setForeground(UIStyle.TEXT_SECONDARY);
+        group.add(label, BorderLayout.NORTH);
+        group.add(combo, BorderLayout.CENTER);
 
-        table.setRowHeight(28);
-        table.setFillsViewportHeight(true);
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = x;
+        c.gridy = 0;
+        c.weightx = weight;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.WEST;
+        c.insets = new Insets(0, 0, 0, 12);
+        panel.add(group, c);
+    }
+
+    private JPanel createResultPanel() {
+        JPanel panel = UIStyle.card(new BorderLayout(), 14, 16, 14, 16);
+
+        JPanel content = new JPanel(new BorderLayout(0, 12));
+        content.setOpaque(false);
+
+        UIStyle.styleTable(table);
+        table.setRowHeight(30);
         table.setAutoCreateRowSorter(false);
         table.getColumnModel().getColumn(0).setPreferredWidth(110);
         table.getColumnModel().getColumn(1).setPreferredWidth(280);
         table.getColumnModel().getColumn(2).setPreferredWidth(280);
         table.setDefaultRenderer(Object.class, new DifferenceRenderer());
-        panel.add(new JScrollPane(table), BorderLayout.CENTER);
+        JScrollPane scroll = new JScrollPane(table);
+        UIStyle.styleScrollPane(scroll);
+        content.add(scroll, BorderLayout.CENTER);
 
-        JPanel imageRow = new JPanel(new GridLayout(1, 2, 12, 0));
-        firstImageLabel.setBorder(BorderFactory.createLineBorder(new Color(218, 225, 232)));
-        secondImageLabel.setBorder(BorderFactory.createLineBorder(new Color(218, 225, 232)));
-        firstImageLabel.setForeground(new Color(95, 99, 104));
-        secondImageLabel.setForeground(new Color(95, 99, 104));
-        imageRow.add(firstImageLabel);
-        imageRow.add(secondImageLabel);
-        panel.add(imageRow, BorderLayout.SOUTH);
+        // 两张图片沿右侧纵向排列，使中间字段表格获得完整的纵向空间，一屏即可看到全部差异。
+        JPanel imageColumn = new JPanel(new GridLayout(2, 1, 0, 12));
+        imageColumn.setOpaque(false);
+        imageColumn.setPreferredSize(new Dimension(214, 10));
+        imageColumn.add(createImageCard("第一条图片", firstImageLabel));
+        imageColumn.add(createImageCard("第二条图片", secondImageLabel));
+        content.add(imageColumn, BorderLayout.EAST);
+
+        resultCardsPanel.setOpaque(false);
+        resultCardsPanel.add(createPlaceholderPanel(), "empty");
+        resultCardsPanel.add(content, "result");
+        resultCards.show(resultCardsPanel, "empty");
+        panel.add(resultCardsPanel, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel createImageCard(String caption, JLabel imageLabel) {
+        JPanel card = UIStyle.card(new BorderLayout(0, 6), 8, 8, 8, 8);
+        JLabel title = new JLabel(caption);
+        title.setFont(UIStyle.font(11, Font.BOLD));
+        title.setForeground(UIStyle.TEXT_SECONDARY);
+        imageLabel.setPreferredSize(new Dimension(196, 112));
+        imageLabel.setForeground(UIStyle.TEXT_SECONDARY);
+        imageLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        imageLabel.setVerticalAlignment(SwingConstants.CENTER);
+        card.add(title, BorderLayout.NORTH);
+        card.add(imageLabel, BorderLayout.CENTER);
+        return card;
+    }
+
+    private JPanel createPlaceholderPanel() {
+        JPanel panel = new JPanel(new GridBagLayout());
+        panel.setOpaque(false);
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+
+        JLabel title = new JLabel("选择两条鱼类开始对比");
+        title.setFont(UIStyle.boldFont(16));
+        title.setForeground(UIStyle.TEXT);
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JLabel label = new JLabel("从上方选择不同的鱼类资料，点击“对比”查看字段差异与图片");
+        label.setFont(UIStyle.font(12, Font.PLAIN));
+        label.setForeground(UIStyle.TEXT_SECONDARY);
+        label.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        box.add(title);
+        box.add(Box.createVerticalStrut(6));
+        box.add(label);
+        panel.add(box);
         return panel;
     }
 
@@ -162,6 +224,7 @@ public class ComparePanel extends JPanel {
             return;
         }
         tableModel.setComparison(left, right);
+        resultCards.show(resultCardsPanel, "result");
         // 先用受控 fishId 立即展示，再后台通过 GET_DETAIL 获取服务器返回的 imagePath
         showImage(firstImageLabel, left.getId(), null);
         showImage(secondImageLabel, right.getId(), null);
@@ -224,9 +287,9 @@ public class ComparePanel extends JPanel {
             if (fromDetail && imagePath == null) {
                 icon = null;
             } else if (imagePath != null) {
-                icon = ImageLoader.loadByPath(imagePath, 200, 140);
+                icon = ImageLoader.loadByPath(imagePath, 196, 112);
             } else {
-                icon = ImageLoader.load(fishId, 200, 140);
+                icon = ImageLoader.load(fishId, 196, 112);
             }
         } catch (RuntimeException ignored) {
             // 统一显示“暂无图片或图片加载失败”
@@ -369,17 +432,19 @@ public class ComparePanel extends JPanel {
             Component component = super.getTableCellRendererComponent(
                     table, value, isSelected, hasFocus, row, column);
             CompareTableModel model = (CompareTableModel) table.getModel();
+            setBorder(BorderFactory.createEmptyBorder(2, 10, 2, 10));
+            setVerticalAlignment(SwingConstants.CENTER);
             if (isSelected) {
                 return component;
             }
             if (model.isDifferent(row)) {
-                component.setBackground(new Color(255, 243, 224));
-                component.setForeground(new Color(150, 62, 20));
+                component.setBackground(UIStyle.color("#FFF5E8"));
+                component.setForeground(UIStyle.color("#93541D"));
             } else {
-                component.setBackground(Color.WHITE);
-                component.setForeground(Color.DARK_GRAY);
+                component.setBackground(row % 2 == 0 ? UIStyle.CARD_BG : UIStyle.TABLE_STRIPE_BG);
+                component.setForeground(UIStyle.TEXT);
             }
-            setFont(getFont().deriveFont(column == 0 ? Font.BOLD : Font.PLAIN));
+            setFont(UIStyle.font(UIStyle.FONT_SIZE_BODY, column == 0 ? Font.BOLD : Font.PLAIN));
             return component;
         }
     }

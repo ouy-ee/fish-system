@@ -3,6 +3,7 @@ package com.fish.client.ui.panel;
 import com.fish.client.model.Annotation;
 import com.fish.client.network.SocketClient;
 import com.fish.client.service.ClientAnnotationService;
+import com.fish.client.ui.util.UIStyle;
 import com.fish.client.util.DialogUtil;
 import com.fish.common.model.Fish;
 
@@ -28,7 +29,7 @@ public class AnnotationPanel extends JPanel {
     private final DefaultListModel<String> listModel = new DefaultListModel<>();
     private final JList<String> annotationList = new JList<>(listModel);
     private final JTextField inputField = new JTextField();
-    private final JButton addButton = new JButton("添加批注");
+    private final JButton addButton = UIStyle.primaryButton("添加批注");
 
     private Fish currentFish;
     private boolean busy;
@@ -38,11 +39,15 @@ public class AnnotationPanel extends JPanel {
         this.socketClientSupplier = socketClientSupplier;
         this.nicknameSupplier = nicknameSupplier;
         this.annotationService = new ClientAnnotationService(socketClientSupplier);
-        setLayout(new BorderLayout(10, 10));
-        setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
-        add(createHeaderPanel(), BorderLayout.NORTH);
-        add(createListPanel(), BorderLayout.CENTER);
-        add(createInputPanel(), BorderLayout.SOUTH);
+        setLayout(new BorderLayout());
+        setBackground(UIStyle.PAGE_BG);
+        setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
+
+        JPanel card = UIStyle.card(new BorderLayout(0, 12), 16, 18, 16, 18);
+        card.add(createHeaderPanel(), BorderLayout.NORTH);
+        card.add(createListPanel(), BorderLayout.CENTER);
+        card.add(createInputPanel(), BorderLayout.SOUTH);
+        add(card, BorderLayout.CENTER);
 
         addButton.addActionListener(event -> addAnnotation());
         inputField.addActionListener(event -> addAnnotation());
@@ -50,8 +55,19 @@ public class AnnotationPanel extends JPanel {
 
     private JPanel createHeaderPanel() {
         JPanel panel = new JPanel(new BorderLayout());
-        fishLabel.setFont(fishLabel.getFont().deriveFont(Font.BOLD));
-        panel.add(fishLabel, BorderLayout.WEST);
+        panel.setOpaque(false);
+        JPanel titleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        titleRow.setOpaque(false);
+        JLabel title = new JLabel("鱼类批注");
+        title.setFont(UIStyle.boldFont(UIStyle.FONT_SIZE_SECTION));
+        title.setForeground(UIStyle.TEXT);
+        titleRow.add(title);
+        fishLabel.setFont(UIStyle.font(12, Font.PLAIN));
+        fishLabel.setForeground(UIStyle.TEXT_SECONDARY);
+        titleRow.add(fishLabel);
+        panel.add(titleRow, BorderLayout.WEST);
+        connectionLabel.setFont(UIStyle.font(12, Font.BOLD));
+        connectionLabel.setForeground(UIStyle.TEXT_SECONDARY);
         panel.add(connectionLabel, BorderLayout.EAST);
         return panel;
     }
@@ -60,8 +76,7 @@ public class AnnotationPanel extends JPanel {
     public void setConnected(boolean connected) {
         SwingUtilities.invokeLater(() -> {
             connectionLabel.setText(connected ? "在线" : "未连接");
-            connectionLabel.setForeground(connected
-                    ? new Color(28, 126, 74) : new Color(186, 48, 48));
+            connectionLabel.setForeground(connected ? UIStyle.SUCCESS : UIStyle.DANGER);
             if (!connected) {
                 listModel.clear();
                 listModel.addElement("请先连接服务器");
@@ -74,16 +89,19 @@ public class AnnotationPanel extends JPanel {
 
     private JPanel createListPanel() {
         annotationList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        annotationList.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
+        UIStyle.styleList(annotationList);
         JScrollPane scroll = new JScrollPane(annotationList);
-        scroll.setBorder(BorderFactory.createLineBorder(new Color(218, 225, 232)));
+        UIStyle.styleScrollPane(scroll);
         JPanel panel = new JPanel(new BorderLayout());
+        panel.setOpaque(false);
         panel.add(scroll, BorderLayout.CENTER);
         return panel;
     }
 
     private JPanel createInputPanel() {
         JPanel panel = new JPanel(new BorderLayout(8, 0));
+        panel.setOpaque(false);
+        UIStyle.styleText(inputField);
         panel.add(inputField, BorderLayout.CENTER);
         panel.add(addButton, BorderLayout.EAST);
         return panel;

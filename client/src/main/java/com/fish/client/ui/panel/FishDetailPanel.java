@@ -1,6 +1,7 @@
 package com.fish.client.ui.panel;
 
 import com.fish.client.model.FishDetail;
+import com.fish.client.ui.util.UIStyle;
 import com.fish.client.util.ImageLoader;
 import com.fish.common.model.Fish;
 
@@ -28,26 +29,32 @@ public class FishDetailPanel extends JPanel {
     private final JLabel imageLabel = new JLabel(ImageLoader.PLACEHOLDER, SwingConstants.CENTER);
     private final JTextArea detailArea = new JTextArea();
     private final JLabel sourceLinkLabel = new JLabel("来源链接：");
-    private final JButton annotationButton = new JButton("查看批注");
-    private final JButton compareButton = new JButton("加入对比");
+    private final JButton annotationButton = UIStyle.primaryButton("查看批注");
+    private final JButton compareButton = UIStyle.secondaryButton("加入对比");
 
     private Fish currentFish;
     private Consumer<Fish> onOpenAnnotation;
     private Consumer<Fish> onAddToCompare;
 
     public FishDetailPanel() {
-        setLayout(new BorderLayout(12, 12));
-        setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
-        add(createTitlePanel(), BorderLayout.NORTH);
+        setLayout(new BorderLayout());
+        setBackground(UIStyle.PAGE_BG);
+        setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
 
-        JPanel body = new JPanel(new BorderLayout(12, 10));
+        JPanel card = UIStyle.card(new BorderLayout(0, 14), 18, 22, 16, 22);
+        card.add(createTitlePanel(), BorderLayout.NORTH);
+
+        JPanel body = new JPanel(new BorderLayout(14, 10));
+        body.setOpaque(false);
         body.add(createImagePanel(), BorderLayout.WEST);
-        JPanel right = new JPanel(new BorderLayout(8, 6));
+        JPanel right = new JPanel(new BorderLayout(0, 10));
+        right.setOpaque(false);
         right.add(createDetailPanel(), BorderLayout.CENTER);
         right.add(createSourceLinkPanel(), BorderLayout.SOUTH);
         body.add(right, BorderLayout.CENTER);
-        add(body, BorderLayout.CENTER);
-        add(createButtonPanel(), BorderLayout.SOUTH);
+        card.add(body, BorderLayout.CENTER);
+        card.add(createButtonPanel(), BorderLayout.SOUTH);
+        add(card, BorderLayout.CENTER);
 
         annotationButton.addActionListener(event -> {
             if (currentFish != null && onOpenAnnotation != null) {
@@ -62,20 +69,19 @@ public class FishDetailPanel extends JPanel {
     }
 
     private JPanel createTitlePanel() {
-        JPanel panel = new JPanel(new BorderLayout());
-        fishTitleLabel.setFont(fishTitleLabel.getFont().deriveFont(Font.BOLD, 16f));
-        fishTitleLabel.setForeground(new Color(24, 78, 119));
-        panel.add(fishTitleLabel, BorderLayout.WEST);
+        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        panel.setOpaque(false);
+        fishTitleLabel.setFont(UIStyle.boldFont(19));
+        fishTitleLabel.setForeground(UIStyle.TEXT);
+        panel.add(fishTitleLabel);
         return panel;
     }
 
     private JPanel createImagePanel() {
-        JPanel panel = new JPanel(new BorderLayout(4, 4));
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(218, 225, 232)),
-                BorderFactory.createEmptyBorder(8, 8, 8, 8)));
-        imageLabel.setPreferredSize(new Dimension(240, 200));
-        imageLabel.setForeground(new Color(95, 99, 104));
+        JPanel panel = UIStyle.card(new BorderLayout(4, 4), 12, 12, 12, 12);
+        panel.setBackground(UIStyle.TABLE_STRIPE_BG);
+        imageLabel.setPreferredSize(new Dimension(250, 206));
+        imageLabel.setForeground(UIStyle.TEXT_SECONDARY);
         imageLabel.setVerticalTextPosition(SwingConstants.BOTTOM);
         imageLabel.setHorizontalTextPosition(SwingConstants.CENTER);
         panel.add(imageLabel, BorderLayout.CENTER);
@@ -86,16 +92,18 @@ public class FishDetailPanel extends JPanel {
         detailArea.setEditable(false);
         detailArea.setLineWrap(true);
         detailArea.setWrapStyleWord(true);
-        detailArea.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
-        detailArea.setBackground(new Color(250, 252, 254));
+        UIStyle.styleTextArea(detailArea);
+        detailArea.setBackground(UIStyle.TABLE_STRIPE_BG);
         JScrollPane scroll = new JScrollPane(detailArea);
-        scroll.setBorder(BorderFactory.createLineBorder(new Color(218, 225, 232)));
+        UIStyle.styleScrollPane(scroll);
         return scroll;
     }
 
     private JPanel createSourceLinkPanel() {
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        sourceLinkLabel.setForeground(new Color(24, 78, 119));
+        panel.setOpaque(false);
+        sourceLinkLabel.setForeground(UIStyle.PRIMARY);
+        sourceLinkLabel.setFont(UIStyle.font(12, Font.PLAIN));
         sourceLinkLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         sourceLinkLabel.addMouseListener(new MouseAdapter() {
             @Override
@@ -125,6 +133,7 @@ public class FishDetailPanel extends JPanel {
 
     private JPanel createButtonPanel() {
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        panel.setOpaque(false);
         panel.add(annotationButton);
         panel.add(compareButton);
         return panel;
@@ -172,10 +181,10 @@ public class FishDetailPanel extends JPanel {
         sourceLinkLabel.putClientProperty("url", url);
         if (url.isEmpty()) {
             sourceLinkLabel.setText("来源链接：未知");
-            sourceLinkLabel.setForeground(new Color(95, 99, 104));
+            sourceLinkLabel.setForeground(UIStyle.TEXT_SECONDARY);
         } else {
             sourceLinkLabel.setText("来源链接：" + url + (url.matches("(?i)^https?://.+") ? "（点击打开）" : ""));
-            sourceLinkLabel.setForeground(new Color(24, 78, 119));
+            sourceLinkLabel.setForeground(UIStyle.PRIMARY);
         }
     }
 
