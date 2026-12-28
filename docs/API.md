@@ -200,12 +200,14 @@
 ~~~
 
 找不到资料时返回 404。
-/*
-*图片路径约定：
-* Fish 模型不包含 imagePath 字段
-* 客户端按 id 拼接图片路径：images/{id}.jpg，例如 F0001 -> images/F0001.jpg
-* 如果图片不存在，客户端显示提示或占位图，不影响其他字段显示
-*/
+
+图片路径约定：
+
+- 响应 data 在鱼类八字段之外附带 imagePath 字段
+- imagePath 由服务器根据 id 生成受控相对路径，例如 images/F0001.jpg
+- 图片文件不存在时 imagePath 为 null，客户端显示"暂无图片"
+- 客户端不能传入任意绝对路径
+
 
 ## 9. ADD，新增鱼类
 
@@ -375,25 +377,28 @@ scope 取值：
 {
   "code": 200,
   "message": "刷新成功",
-  "data": [
-    {
-      "id": "F0001",
-      "nameCn": "大黄鱼",
-      "scientificName": "Larimichthys crocea",
-      "family": "石首鱼科",
-      "habitat": "近岸",
-      "maxLengthCm": 80.0,
-      "sourceRef": "https://example.com",
-      "description": "鱼类描述"
-    }
-  ]
+  "data": {
+    "recordCount": 10,
+    "fishList": [
+      {
+        "id": "F0001",
+        "nameCn": "大黄鱼",
+        "scientificName": "Larimichthys crocea",
+        "family": "石首鱼科",
+        "habitat": "近岸",
+        "maxLengthCm": 80.0,
+        "sourceRef": "https://example.com",
+        "description": "鱼类描述"
+      }
+    ]
+  }
 }
 ~~~
 
 说明：
 - REFRESH 用于重新获取服务器当前完整最新数据
-- 返回结构与 QUERY 相同
-- 无数据时返回空数组
+- data 包含 recordCount（记录数）和 fishList（鱼类列表）
+- 无数据时 fishList 为空数组
 
 
 
@@ -412,13 +417,14 @@ scope 取值：
 }
 ~~~
 
-服务器将消息广播给其他在线客户端：
+服务器将消息广播给所有在线客户端（包含发送者，作为服务器确认）：
 
 ~~~json
 {
   "code": 200,
   "message": "收到聊天消息",
   "data": {
+    "type": "CHAT_MESSAGE",
     "nickname": "学生A",
     "message": "我已经修改了大黄鱼资料",
     "sendTime": "2026-12-25 20:00:00"
@@ -426,14 +432,23 @@ scope 取值：
 }
 ~~~
 
+聊天规则：
+
+- 消息内容不能为空
+- 消息长度不能超过 500 个字符
+- data.type 为 CHAT_MESSAGE，客户端接收线程根据它区分异步广播消息
+- 广播消息是异步推送，不是客户端请求的直接响应
+- 昵称以 CONNECT 登记的为准，sendTime 为空时由服务器生成
+
 ## 16. ANNOTATION，鱼类批注
 
-客户端请求：
+添加批注请求：
 
 ~~~json
 {
   "type": "ANNOTATION",
   "data": {
+    "action": "ADD",
     "fishId": "F0001",
     "nickname": "学生A",
     "content": "需要进一步核对体长来源",
@@ -442,7 +457,46 @@ scope 取值：
 }
 ~~~
 
-批注按鱼类 id 保存，客户端查看详情时可以加载对应批注。
+查询批注请求：
+
+~~~json
+{
+  "type": "ANNOTATION",
+  "data": {
+    "action": "LIST",
+    "fishId": "F0001"
+  }
+}
+~~~
+
+服务器成功响应：
+
+~~~json
+{
+  "code": 200,
+  "message": "批注操作成功",
+  "data": {
+    "fishId": "F0001",
+    "annotations": [
+      {
+        "fishId": "F0001",
+        "nickname": "学生A",
+        "content": "需要进一步核对体长来源",
+        "createdAt": "2026-12-25 20:00:00"
+      }
+    ]
+  }
+}
+~~~
+
+批注规则：
+
+- action 为 ADD 时添加批注，为 LIST 时查询批注
+- fishId 必须存在，不存在时返回 404
+- content 不能为空，为空时返回 400
+- 批注按 fishId 关联，只显示当前鱼类的批注
+- createdAt 为空时由服务器生成
+- 批注当前保存在服务器内存中
 
 ## 17. OPEN / SAVE_AS / BACKUP / RESTORE，文件管理补充接口
 

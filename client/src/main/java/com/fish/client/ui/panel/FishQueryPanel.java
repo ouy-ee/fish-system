@@ -9,6 +9,7 @@ import com.fish.common.model.Fish;
 import javax.swing.*;
 import java.awt.*;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -215,6 +216,21 @@ public class FishQueryPanel extends JPanel {
             }
         }
         setBusy(false);
+    }
+
+    /** 设置选中行变化回调（供详情/批注/对比面板联动）。 */
+    public void setOnSelectionChange(Consumer<Fish> onSelectionChange) {
+        listPanel.setOnSelectionChange(onSelectionChange);
+    }
+
+    /** 设置表格数据变化回调（例如同步鱼类对比下拉框）。 */
+    public void setOnDataChange(Runnable onDataChange) {
+        listPanel.setOnDataChange(onDataChange);
+    }
+
+    /** 获取当前选中的鱼类资料，未选中返回 null。 */
+    public Fish getSelectedFish() {
+        return listPanel.getSelectedFishOrNull();
     }
 
     public FishListPanel getListPanel() {

@@ -30,6 +30,8 @@ public class FishListPanel extends JPanel {
     private final Supplier<String[]> conditionSupplier;
     private final Runnable onUnsavedChange;
     private final Consumer<Boolean> onBusyChange;
+    private Consumer<Fish> onSelectionChange;
+    private Runnable onDataChange = () -> {};
     private final FishTableModel tableModel = new FishTableModel();
     private final JTable table = new JTable(tableModel);
 
@@ -63,6 +65,25 @@ public class FishListPanel extends JPanel {
         addButton.addActionListener(event -> addFish());
         updateButton.addActionListener(event -> updateFish());
         deleteButton.addActionListener(event -> deleteFish());
+        table.getSelectionModel().addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting() && onSelectionChange != null) {
+                onSelectionChange.accept(getSelectedFishOrNull());
+            }
+        });
+    }
+
+    /** 设置选中行变化回调（供详情/批注/对比面板联动）。 */
+    public void setOnSelectionChange(Consumer<Fish> onSelectionChange) {
+        this.onSelectionChange = onSelectionChange;
+    }
+
+    /** 获取当前选中的鱼类资料，未选中返回 null（不弹提示）。 */
+    public Fish getSelectedFishOrNull() {
+        int viewRow = table.getSelectedRow();
+        if (viewRow < 0) {
+            return null;
+        }
+        return tableModel.getFishAt(table.convertRowIndexToModel(viewRow));
     }
 
     private JPanel createListPanel() {
@@ -124,10 +145,16 @@ public class FishListPanel extends JPanel {
         deleteButton.setEnabled(enabled);
     }
 
+    /** 设置表格数据变化回调（例如同步鱼类对比下拉框）。 */
+    public void setOnDataChange(Runnable onDataChange) {
+        this.onDataChange = onDataChange == null ? () -> {} : onDataChange;
+    }
+
     /** 更新表格数据与结果数量（QUERY 或文件操作刷新后调用）。 */
     public void setData(List<Fish> fishList) {
         tableModel.setFishList(fishList);
         resultCountLabel.setText("查询结果：共 " + tableModel.getFishList().size() + " 条");
+        onDataChange.run();
     }
 
     /** 清空表格数据与结果数量。 */
@@ -136,6 +163,7 @@ public class FishListPanel extends JPanel {
         resultCountLabel.setText("查询结果：共 0 条");
         statusLabel.setText(connected ? "已清空条件" : "请先连接服务器");
         statusLabel.setForeground(null);
+        onDataChange.run();
     }
 
     /** 设置状态提示文本与颜色。 */
