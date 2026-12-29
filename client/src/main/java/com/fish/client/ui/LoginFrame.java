@@ -12,12 +12,12 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 
 /**
- * 登录窗口：选择角色并输入用户名和密码连接服务器并完成 LOGIN。
+ * 登录窗口：输入用户名和密码连接服务器并完成 LOGIN。
  *
  * <p>仅在登录成功后才创建并显示 {@link MainFrame}；登录失败显示服务端返回的中文提示
  * （401 用户名或密码错误、403 账号已被禁用、400 参数错误），允许修改后重试。
- * 表单按角色、用户名、密码顺序排列；CONNECT 登记昵称默认取用户名。
- * 角色选择为界面字段，实际权限以服务端账号角色为准。</p>
+ * 表单按用户名、密码顺序排列；CONNECT 登记昵称默认取用户名。
+ * 角色不由用户选择，由服务器根据登录账号决定，并在 LOGIN 响应中返回 role 与 permissions。</p>
  *
  * <p>界面为居中的简洁白色圆角登录卡片，仅保留登录所需字段与按钮；
  * 输入框获得焦点显示主色描边，回车可登录，所有悬浮提示标签均已移除。</p>
@@ -26,7 +26,6 @@ public class LoginFrame extends JFrame {
 
     private static final int FIELD_WIDTH = 360;
 
-    private final JComboBox<String> roleCombo = new JComboBox<>(new String[]{"管理员", "用户"});
     private final JTextField usernameField = new JTextField(18);
     private final JPasswordField passwordField = new JPasswordField(18);
     private final JButton loginButton = UIStyle.primaryButton("登录");
@@ -56,15 +55,15 @@ public class LoginFrame extends JFrame {
             }
         });
 
-        // 默认焦点落在角色选择框，Tab 顺序：角色 -> 用户名 -> 密码 -> 登录
-        SwingUtilities.invokeLater(roleCombo::requestFocusInWindow);
+        // 默认焦点落在用户名输入框，Tab 顺序：用户名 -> 密码 -> 登录
+        SwingUtilities.invokeLater(usernameField::requestFocusInWindow);
     }
 
     private JPanel createContentPane() {
         JPanel root = new LoginBackdrop();
         root.setLayout(new GridBagLayout());
         root.setBorder(BorderFactory.createEmptyBorder(24, 24, 24, 24));
-        root.setPreferredSize(new Dimension(560, 600));
+        root.setPreferredSize(new Dimension(560, 540));
         root.add(new LoginCard(createFormPanel()));
         return root;
     }
@@ -74,7 +73,7 @@ public class LoginFrame extends JFrame {
         form.setOpaque(false);
         form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
         form.setBorder(BorderFactory.createEmptyBorder(40, 44, 32, 44));
-        form.setPreferredSize(new Dimension(FIELD_WIDTH + 88, 510));
+        form.setPreferredSize(new Dimension(FIELD_WIDTH + 88, 450));
 
         JLabel title = new JLabel("欢迎登录");
         title.setFont(UIStyle.font(27, Font.BOLD));
@@ -88,18 +87,13 @@ public class LoginFrame extends JFrame {
 
         UIStyle.styleText(usernameField, 14, 10);
         UIStyle.styleText(passwordField, 14, 10);
-        UIStyle.styleCombo(roleCombo);
         passwordField.setEchoChar('\u2022');
         for (JTextField field : new JTextField[]{usernameField, passwordField}) {
             field.setAlignmentX(Component.LEFT_ALIGNMENT);
             field.setPreferredSize(new Dimension(FIELD_WIDTH, 42));
             field.setMaximumSize(new Dimension(FIELD_WIDTH, 42));
         }
-        roleCombo.setAlignmentX(Component.LEFT_ALIGNMENT);
-        roleCombo.setPreferredSize(new Dimension(FIELD_WIDTH, 42));
-        roleCombo.setMaximumSize(new Dimension(FIELD_WIDTH, 42));
 
-        JPanel roleBlock = fieldBlock("角色", true, roleCombo);
         JPanel usernameBlock = fieldBlock("用户名", true, usernameField);
         JPanel passwordBlock = fieldBlock("密码", true, passwordField);
 
@@ -126,8 +120,6 @@ public class LoginFrame extends JFrame {
         form.add(Box.createVerticalStrut(6));
         form.add(subtitle);
         form.add(Box.createVerticalStrut(26));
-        form.add(roleBlock);
-        form.add(Box.createVerticalStrut(14));
         form.add(usernameBlock);
         form.add(Box.createVerticalStrut(14));
         form.add(passwordBlock);
@@ -278,10 +270,6 @@ public class LoginFrame extends JFrame {
             }
             super.paintComponent(g);
         }
-    }
-
-    public JComboBox<String> getRoleCombo() {
-        return roleCombo;
     }
 
     public JTextField getUsernameField() {
