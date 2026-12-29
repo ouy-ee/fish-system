@@ -28,6 +28,7 @@ public class ChatPanel extends JPanel {
 
     private final Supplier<SocketClient> socketClientSupplier;
     private final Supplier<String> nicknameSupplier;
+    private Supplier<String> sessionIdSupplier = () -> "";
 
     private final JTextArea messageArea = new JTextArea();
     private final JTextField inputField = new JTextField();
@@ -94,6 +95,11 @@ public class ChatPanel extends JPanel {
         return panel;
     }
 
+    /** 设置当前登录会话编号提供者，供发送 CHAT 请求时携带 sessionId。 */
+    public void setSessionIdSupplier(Supplier<String> sessionIdSupplier) {
+        this.sessionIdSupplier = sessionIdSupplier == null ? () -> "" : sessionIdSupplier;
+    }
+
     /** 连接状态变化：更新在线提示；昵称在连接成功时由主界面同步。 */
     public void setConnected(boolean connected, String nickname) {
         this.connected = connected;
@@ -149,7 +155,8 @@ public class ChatPanel extends JPanel {
             return;
         }
         String nickname = nicknameSupplier == null ? "" : nicknameSupplier.get();
-        String sendTime = ClientChatService.now();
+        String sessionId = sessionIdSupplier.get();
+        String messageId = ClientChatService.newMessageId();
         sending = true;
         sendButton.setEnabled(false);
         inputField.setEnabled(false);
@@ -157,7 +164,7 @@ public class ChatPanel extends JPanel {
         Thread worker = new Thread(() -> {
             String error = null;
             try {
-                new ClientChatService(client).send(nickname, text);
+                new ClientChatService(client).send(sessionId, messageId, text);
             } catch (ClientChatService.ChatException e) {
                 error = e.getMessage();
             } catch (RuntimeException e) {
@@ -173,20 +180,24 @@ public class ChatPanel extends JPanel {
                     return;
                 }
                 inputField.setText("");
-                // 本地立即回显；若服务器也回显同样内容，由 appendMessage 去重
-                appendMessage(ClientChatService.localMessage(nickname, text, sendTime));
+                // 本地立即回显；服务器广播 CHAT_MESSAGE 带相同 messageId，由 appendMessage 去重
+                appendMessage(ClientChatService.localMessage(
+                        messageId, nickname, text, ClientChatService.now()));
             });
         }, "fish-chat-send-thread");
         worker.setDaemon(true);
         worker.start();
     }
 
-    /** 追加一条聊天消息（可在任意线程调用），按内容去重并由 EDT 更新界面。 */
+    /** 追加一条聊天消息（可在任意线程调用），按 messageId 去重并由 EDT 更新界面。 */
     public void appendMessage(ChatMessage message) {
         if (message == null || message.message() == null || message.message().isBlank()) {
             return;
         }
-        String key = message.nickname() + "|" + message.message() + "|" + message.sendTime();
+        // 优先用 messageId 去重（本地回显与服务器广播一致）；无 messageId 时回退到内容键
+        String key = message.messageId().isEmpty()
+                ? message.nickname() + "|" + message.message() + "|" + message.sendTime()
+                : "ID:" + message.messageId();
         SwingUtilities.invokeLater(() -> {
             if (!displayedKeys.add(key)) {
                 return;

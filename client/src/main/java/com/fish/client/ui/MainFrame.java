@@ -82,6 +82,7 @@ public class MainFrame extends JFrame {
         this.queryPanel = new FishQueryPanel(this::getSocketClient, this::markUnsaved);
         this.queryPanel.setSessionIdSupplier(this.session::getSessionId);
         this.chatPanel = new ChatPanel(this::getSocketClient, this::getConnectedNickname);
+        this.chatPanel.setSessionIdSupplier(this.session::getSessionId);
         this.annotationPanel = new AnnotationPanel(this::getSocketClient, this::getConnectedNickname);
         this.comparePanel = new ComparePanel(this::getSocketClient);
         this.chatListener = chatPanel.createMessageListener();
@@ -126,6 +127,9 @@ public class MainFrame extends JFrame {
         addTabs();
         applyPermissions();
 
+        if (socketClient != null) {
+            serverAddressLabel.setText(socketClient.getServerAddress());
+        }
         if (connectResult != null) {
             serverNameLabel.setText(connectResult.serverName());
             serverVersionLabel.setText(connectResult.serverVersion());
@@ -429,27 +433,35 @@ public class MainFrame extends JFrame {
         }
         refreshButton.setEnabled(false);
         Thread refreshThread = new Thread(() -> {
-            List<Fish> latest = null;
+            ClientFishService.RefreshResult refreshed = null;
             String error = null;
             try {
-                latest = new ClientFishService(client, session::getSessionId).refresh();
+                refreshed = new ClientFishService(client, session::getSessionId).refreshDetailed();
             } catch (ClientFishService.QueryException e) {
                 error = e.getMessage();
             } catch (RuntimeException e) {
                 error = "刷新失败，请稍后重试";
             }
-            List<Fish> finalLatest = latest;
+            ClientFishService.RefreshResult finalRefreshed = refreshed;
             String finalError = error;
             SwingUtilities.invokeLater(() -> {
                 refreshButton.setEnabled(true);
                 if (finalError != null) {
                     queryPanel.getListPanel().setStatus("刷新失败：" + finalError, UIStyle.DANGER);
                     DialogUtil.showOperationFailed(MainFrame.this, finalError);
-                } else {
-                    queryPanel.getListPanel().setData(finalLatest);
-                    queryPanel.getListPanel().setStatus("刷新成功", UIStyle.SUCCESS);
-                    queryPanel.updateOptionsFromAllData(finalLatest);
+                    return;
                 }
+                List<Fish> latest = finalRefreshed.fishList();
+                queryPanel.getListPanel().setData(latest);
+                String status = "刷新成功，当前共 " + latest.size() + " 条资料";
+                String by = finalRefreshed.lastModifiedBy();
+                String at = finalRefreshed.lastModifiedAt();
+                if (!by.isEmpty() || !at.isEmpty()) {
+                    status += "；最后修改：" + (by.isEmpty() ? "-" : by)
+                            + (at.isEmpty() ? "" : "，" + at);
+                }
+                queryPanel.getListPanel().setStatus(status, UIStyle.SUCCESS);
+                queryPanel.updateOptionsFromAllData(latest);
             });
         }, "fish-refresh-thread");
         refreshThread.setDaemon(true);

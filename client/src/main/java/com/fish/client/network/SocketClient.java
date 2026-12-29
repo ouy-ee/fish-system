@@ -12,7 +12,9 @@ import com.google.gson.reflect.TypeToken;
 
 import java.io.*;
 import java.net.ConnectException;
+import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -40,6 +42,7 @@ public class SocketClient implements AutoCloseable {
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final int DEFAULT_PORT = 8888;
     private static final int READ_TIMEOUT_SECONDS = 10;
+    private static final int CONNECT_TIMEOUT_MS = 10000;
 
     private final Gson gson = new Gson();
     private final BlockingQueue<String> responseQueue = new LinkedBlockingQueue<>();
@@ -49,10 +52,16 @@ public class SocketClient implements AutoCloseable {
     private BufferedReader reader;
     private PrintWriter writer;
     private Thread readerThread;
+    private volatile String connectedHost = DEFAULT_HOST;
+    private volatile int connectedPort = DEFAULT_PORT;
 
     private volatile boolean awaitingResponse;
-    private volatile MessageType awaitingType;
     private volatile boolean closing;
+
+    /** 返回本次连接使用的服务器地址与端口（如 192.168.1.100:8888）。 */
+    public String getServerAddress() {
+        return connectedHost + ":" + connectedPort;
+    }
 
     /** 注册服务器主动推送消息监听器（线程安全，可注册多个）。 */
     public void addMessageListener(ServerMessageListener listener) {
@@ -76,13 +85,17 @@ public class SocketClient implements AutoCloseable {
     }
 
     /**
-     * 可指定地址的连接入口，便于联调和自动化测试；正式客户端使用默认地址入口。
+     * 可指定服务器地址与端口的连接入口，供登录界面按用户输入连接局域网服务器。
      */
     public ConnectResult connect(String host, int port, String nickname) {
         close();
         closing = false;
+        String safeHost = host == null || host.isBlank() ? DEFAULT_HOST : host.trim();
+        connectedHost = safeHost;
+        connectedPort = port;
         try {
-            socket = new Socket(host, port);
+            socket = new Socket();
+            socket.connect(new InetSocketAddress(safeHost, port), CONNECT_TIMEOUT_MS);
             reader = new BufferedReader(new InputStreamReader(
                     socket.getInputStream(), StandardCharsets.UTF_8));
             writer = new PrintWriter(new OutputStreamWriter(
@@ -113,6 +126,9 @@ public class SocketClient implements AutoCloseable {
         } catch (ConnectException e) {
             close();
             return ConnectResult.failure(FailureType.SERVER_UNAVAILABLE, "服务器未启动或无法连接");
+        } catch (SocketTimeoutException e) {
+            close();
+            return ConnectResult.failure(FailureType.CONNECTION_FAILED, "连接超时，请检查服务器地址和端口");
         } catch (IOException e) {
             close();
             return ConnectResult.failure(FailureType.CONNECTION_FAILED, "连接失败：" + safeMessage(e));
@@ -156,7 +172,7 @@ public class SocketClient implements AutoCloseable {
         }
     }
 
-    /** 分发一行服务器消息：聊天广播走监听器，其余作为同步响应交还等待线程。 */
+    /** 分发一行服务器消息：聊天广播走监听器并展示，CHAT_ACK 及普通响应交还等待线程。 */
     private void dispatchLine(String line) {
         try {
             JsonObject response = JsonParser.parseString(line).getAsJsonObject();
@@ -164,16 +180,19 @@ public class SocketClient implements AutoCloseable {
             JsonObject data = dataElement != null && dataElement.isJsonObject()
                     ? dataElement.getAsJsonObject() : null;
             String topLevelType = getString(response, "type", "");
-            // docs/API.md：聊天广播的 data 为 {type:"CHAT_MESSAGE", nickname, message, sendTime}
-            String eventType = getString(data, "type", topLevelType);
+            // docs/API.md：新版聊天广播 data 为
+            // {event:"CHAT_MESSAGE", messageId, senderId, username, nickname, content, sendTime}
+            String eventType = getString(data, "event", getString(data, "type", topLevelType));
 
-            // 广播消息由接收线程识别并分发给监听器；同时兼容不带 type 的历史格式。
+            // 聊天广播由接收线程识别并分发给监听器；同时兼容历史 {nickname, message} 格式。
             boolean chatLike = data != null && data.has("message") && data.has("nickname");
             boolean chatEvent = "CHAT_MESSAGE".equals(eventType) || chatLike;
             if (chatEvent) {
+                String content = getString(data, "content", getString(data, "message", ""));
                 ChatMessage message = new ChatMessage(
+                        getString(data, "messageId", ""),
                         getString(data, "nickname", ""),
-                        getString(data, "message", ""),
+                        content,
                         getString(data, "sendTime", ""));
                 if (!message.message().isEmpty()) {
                     for (ServerMessageListener listener : listeners) {
@@ -184,11 +203,8 @@ public class SocketClient implements AutoCloseable {
                         }
                     }
                 }
-                // 仅当正在等待 CHAT 的确认响应时，把这条行同时交还等待线程；
-                // 其他请求（如 QUERY/REFRESH）等待期间收到的广播绝不污染其响应。
-                if (awaitingResponse && awaitingType == MessageType.CHAT) {
-                    responseQueue.offer(line);
-                }
+                // CHAT_MESSAGE 是异步推送事件，只走监听器，绝不进入响应队列；
+                // CHAT 请求的同步确认由 CHAT_ACK 承担，避免广播污染 QUERY/REFRESH 或造成重复展示。
                 return;
             }
 
@@ -234,7 +250,6 @@ public class SocketClient implements AutoCloseable {
         request.setType(type);
         request.setData(data == null ? new LinkedHashMap<>() : new LinkedHashMap<>(data));
         responseQueue.clear();
-        awaitingType = type;
         awaitingResponse = true;
         try {
             writer.println(gson.toJson(request));
@@ -251,7 +266,6 @@ public class SocketClient implements AutoCloseable {
             return new RequestOutcome(null, FailureType.SERVER_ERROR, "服务器返回数据格式错误", 0);
         } finally {
             awaitingResponse = false;
-            awaitingType = null;
         }
     }
 
@@ -434,7 +448,6 @@ public class SocketClient implements AutoCloseable {
         // 输入流锁被接收线程持有而死锁。
         closing = true;
         awaitingResponse = false;
-        awaitingType = null;
         responseQueue.clear();
         Socket currentSocket = socket;
         socket = null;

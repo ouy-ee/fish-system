@@ -72,9 +72,16 @@ public class ClientFishService {
 
     /**
      * 刷新获取服务器当前完整最新数据（REFRESH）。
-     * 按 docs/API.md，成功响应 data 为 {@code {recordCount, fishList}}。
+     * 按 docs/API.md，成功响应 data 为 {@code {dataVersion, lastModifiedBy, lastModifiedAt, recordCount, fishList}}。
      */
     public List<Fish> refresh() throws QueryException {
+        return refreshDetailed().fishList();
+    }
+
+    /**
+     * 刷新并携带数据版本与最后修改信息，供界面展示“刷新成功，当前共 N 条资料 / 最后修改：…”。
+     */
+    public RefreshResult refreshDetailed() throws QueryException {
         if (socketClient == null || !socketClient.isConnected()) {
             throw new QueryException("请先连接服务器");
         }
@@ -89,10 +96,22 @@ public class ClientFishService {
         }
         JsonElement data = result.data();
         JsonElement fishArray = null;
+        String lastModifiedBy = "";
+        String lastModifiedAt = "";
+        long dataVersion = 0;
         if (data != null && data.isJsonObject()) {
             JsonObject object = data.getAsJsonObject();
             if (object.has("fishList") && object.get("fishList").isJsonArray()) {
                 fishArray = object.get("fishList");
+            }
+            lastModifiedBy = getAsString(object, "lastModifiedBy");
+            lastModifiedAt = getAsString(object, "lastModifiedAt");
+            if (object.has("dataVersion") && !object.get("dataVersion").isJsonNull()) {
+                try {
+                    dataVersion = object.get("dataVersion").getAsLong();
+                } catch (RuntimeException ignored) {
+                    dataVersion = 0;
+                }
             }
         } else if (data != null && data.isJsonArray()) {
             // 兼容旧版直接返回数组的服务端
@@ -102,7 +121,21 @@ public class ClientFishService {
             throw new QueryException("服务器返回数据格式错误");
         }
         List<Fish> fishList = GSON.fromJson(fishArray, new TypeToken<List<Fish>>() {}.getType());
-        return fishList == null ? Collections.emptyList() : fishList;
+        List<Fish> safeList = fishList == null ? Collections.emptyList() : fishList;
+        return new RefreshResult(safeList, dataVersion, lastModifiedBy, lastModifiedAt);
+    }
+
+    private static String getAsString(JsonObject object, String key) {
+        if (!object.has(key) || object.get(key).isJsonNull()) {
+            return "";
+        }
+        String value = object.get(key).getAsString();
+        return value == null ? "" : value.trim();
+    }
+
+    /** REFRESH 响应数据：鱼类列表与最后修改信息。 */
+    public record RefreshResult(List<Fish> fishList, long dataVersion,
+                                String lastModifiedBy, String lastModifiedAt) {
     }
 
     /**

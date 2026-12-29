@@ -13,7 +13,14 @@ public final class DialogUtil {
     }
 
     public static void showServerUnavailable(Component parent) {
-        showErrorWithTitle(parent, "服务器未启动，请先启动 127.0.0.1:8888 的服务端", "连接失败");
+        showServerUnavailable(parent, "127.0.0.1:8888");
+    }
+
+    /** 服务器未启动或不可达提示，address 为实际填写的服务器地址与端口。 */
+    public static void showServerUnavailable(Component parent, String address) {
+        String target = address == null || address.isBlank() ? "127.0.0.1:8888" : address.trim();
+        showErrorWithTitle(parent, "服务器未启动或无法连接：" + target
+                + "\n请确认服务器地址、端口及防火墙设置", "连接失败");
     }
 
     public static void showConnectionFailed(Component parent, String message) {
