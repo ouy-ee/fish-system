@@ -62,11 +62,15 @@ public class ClientChatService {
 
         SocketClient.ResponseResult result = socketClient.sendRequest(MessageType.CHAT, data, 3);
         // 服务器先广播 CHAT_MESSAGE 给所有客户端（含发送者），再单独返回 CHAT_ACK；
-        // CHAT_ACK 只表示发送成功，聊天内容统一由接收监听器（或本地回显）展示。
-        // 等待超时说明消息已发出且连接正常，同样视为发送成功，由面板按 messageId 去重。
-        if (result.success() || result.failureType() == SocketClient.FailureType.TIMEOUT) {
+        // CHAT_ACK 只表示发送成功，聊天内容统一由接收监听器展示。
+        if (result.success()) {
             return result.message() == null || result.message().isBlank()
                     ? "发送成功" : result.message();
+        }
+        if (result.failureType() == SocketClient.FailureType.TIMEOUT) {
+            // 超时不再视为发送成功：网络假死时消息可能未送达服务器，
+            // 视为失败并提示，避免“显示发送成功但对方收不到”的假象
+            throw new ChatException("发送超时，消息可能未送达，请检查网络后重试");
         }
         if (result.failureType() == SocketClient.FailureType.NOT_CONNECTED) {
             throw new ChatException("请先连接服务器");
