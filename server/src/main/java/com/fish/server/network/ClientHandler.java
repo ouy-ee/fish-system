@@ -14,6 +14,7 @@ import com.fish.server.log.LogQueryService;
 import com.fish.server.model.Session;
 import com.fish.server.service.AnnotationService;
 import com.fish.server.service.ChatService;
+import com.fish.server.service.DataVersionService;
 import com.fish.server.service.FileService;
 import com.fish.server.service.FishService;
 import com.fish.server.util.ImagePathUtil;
@@ -201,9 +202,11 @@ public class ClientHandler implements Runnable {
             return;
         }
 
-        // nickname 有效：生成 clientId 并注册在线客户端
+        // nickname 有效：创建连接对象并注册在线客户端，clientId 由 ClientSessionManager 分配
         this.nickname = nickname;
-        clientId = ClientSessionManager.getInstance().register(writer, nickname);
+        ClientConnection connection = new ClientConnection(writer, socket);
+        connection.setNickname(nickname);
+        clientId = ClientSessionManager.getInstance().register(connection);
         ServerLogger.info("客户端连接成功 clientId=" + clientId + " nickname=" + nickname + " address=" + address);
         OperationLogService.log(clientId, "CONNECT", null, "SUCCESS");
 
@@ -214,17 +217,28 @@ public class ClientHandler implements Runnable {
     /**
      * 处理 LOGIN 登录：解析 username、password -> AuthService 校验并创建会话。
      * 密码只传给 AuthService 做哈希比对，不写入任何日志。
-     * 登录成功返回 sessionId、clientId、username、nickname、role 和 permissions。
+     * 登录成功返回 sessionId、clientId、username、nickname、role 和 permissions，
+     * 同时把会话身份（clientId、sessionId、username、nickname、role）绑定到客户端连接，
+     * 之后聊天以会话中的身份为准。
      */
     private void handleLogin(Request request, PrintWriter writer, String address) {
         String username = getString(request.getData(), "username");
         String password = request.getData() == null || request.getData().get("password") == null
                 ? null : String.valueOf(request.getData().get("password"));
-        send(writer, authService.login(username, password, clientId));
+        Response<?> response = authService.login(username, password, clientId);
+        if (response.getCode() == SystemConstants.SUCCESS) {
+            // 登录成功：把会话身份绑定到客户端连接，聊天时服务器使用会话中的 username 和 nickname
+            Session session = SessionManager.getInstance().getSessionByClientId(clientId);
+            if (session != null) {
+                ClientSessionManager.getInstance().bindLogin(clientId, session);
+            }
+        }
+        send(writer, response);
     }
 
     /**
-     * 处理 LOGOUT 退出登录：销毁会话，退出后原 sessionId 不能继续调用需要权限的接口。
+     * 处理 LOGOUT 退出登录：销毁会话并解除连接上的会话绑定，
+     * 退出后原 sessionId 不能继续调用需要权限的接口，也不能再用于聊天。
      */
     private void handleLogout(Request request, PrintWriter writer, String address) {
         String sessionId = getString(request.getData(), "sessionId");
@@ -233,7 +247,11 @@ public class ClientHandler implements Runnable {
             send(writer, new Response<>(ServerConfig.BAD_REQUEST, "sessionId 不能为空", null));
             return;
         }
-        send(writer, authService.logout(sessionId));
+        Response<?> response = authService.logout(sessionId);
+        if (response.getCode() == SystemConstants.SUCCESS) {
+            ClientSessionManager.getInstance().unbindSession(sessionId);
+        }
+        send(writer, response);
     }
 
     /**
@@ -482,13 +500,20 @@ public class ClientHandler implements Runnable {
     }
 
     /**
-     * 处理 REFRESH 刷新：返回服务器当前全部数据（recordCount + fishList），
-     * 供其他客户端获取最新数据。
+     * 处理 REFRESH 刷新：返回服务器当前唯一工作数据（dataVersion、lastModifiedBy、
+     * lastModifiedAt、recordCount + fishList），供其他客户端重新获取最新数据，
+     * 客户端刷新时不能继续使用本地旧缓存。
      */
     private void handleRefresh(Request request, PrintWriter writer, String address) {
         List<Fish> fishes = fishService.findAll();
-        ServerLogger.info("刷新成功 address=" + address + " 返回 " + fishes.size() + " 条");
-        send(writer, new Response<>(SystemConstants.SUCCESS, "刷新成功", new RefreshData(fishes.size(), fishes)));
+        DataVersionService dataVersionService = DataVersionService.getInstance();
+        ServerLogger.info("刷新成功 address=" + address + " 返回 " + fishes.size() + " 条 dataVersion="
+                + dataVersionService.getDataVersion());
+        send(writer, new Response<>(SystemConstants.SUCCESS, "刷新成功",
+                new RefreshData(dataVersionService.getDataVersion(),
+                        dataVersionService.getLastModifiedBy(),
+                        dataVersionService.getLastModifiedAt(),
+                        fishes.size(), fishes)));
     }
 
     /**
@@ -518,20 +543,24 @@ public class ClientHandler implements Runnable {
     }
 
     /**
-     * 处理 CHAT 聊天：解析 message、nickname、sendTime -> ChatService 校验并广播。
-     * 广播消息同时发给发送者，作为服务器确认，因此成功时不再单独返回响应。
-     * 昵称以 CONNECT 登记的为准；校验失败时返回 400，不广播。
+     * 处理 CHAT 聊天：解析 action、sessionId、messageId、content、sendTime
+     * -> ChatService 校验并广播 CHAT_MESSAGE，本方法把 CHAT_ACK 返回给发送者。
+     * 广播与确认区分：CHAT_MESSAGE 统一负责显示聊天内容，CHAT_ACK 只表示发送成功。
+     * sessionId 无效返回 401，内容为空返回 400，服务器异常由外层统一返回 500，
+     * 任何错误都不向客户端发送 Java 堆栈。
      */
     private void handleChat(Request request, PrintWriter writer, String address) {
-        String message = getString(request.getData(), "message");
-        String nickname = this.nickname != null ? this.nickname : getString(request.getData(), "nickname");
-        String sendTime = getString(request.getData(), "sendTime");
-
-        String error = chatService.sendChatMessage(clientId, nickname, message, sendTime);
-        if (error != null) {
-            ServerLogger.warn("聊天消息校验失败 address=" + address + " 原因：" + error);
-            send(writer, new Response<>(ServerConfig.BAD_REQUEST, error, null));
+        String action = getString(request.getData(), "action");
+        if (action.isEmpty() || !"SEND".equalsIgnoreCase(action)) {
+            ServerLogger.warn("聊天操作类型错误 address=" + address + " action=" + action);
+            send(writer, new Response<>(ServerConfig.BAD_REQUEST, "聊天操作必须为 SEND", null));
+            return;
         }
+        String sessionId = getString(request.getData(), "sessionId");
+        String messageId = getString(request.getData(), "messageId");
+        String content = getString(request.getData(), "content");
+        String sendTime = getString(request.getData(), "sendTime");
+        send(writer, chatService.sendChatMessage(sessionId, messageId, content, sendTime));
     }
 
     /**
@@ -556,13 +585,21 @@ public class ClientHandler implements Runnable {
     }
 
     /**
-     * REFRESH 响应数据：记录数和鱼类列表。
+     * REFRESH 响应数据：数据版本、最后修改人和时间、记录数和鱼类列表。
+     * 字段顺序与协议文档保持一致：dataVersion、lastModifiedBy、lastModifiedAt、fishList。
      */
     private static class RefreshData {
+        private final long dataVersion;
+        private final String lastModifiedBy;
+        private final String lastModifiedAt;
         private final int recordCount;
         private final List<Fish> fishList;
 
-        RefreshData(int recordCount, List<Fish> fishList) {
+        RefreshData(long dataVersion, String lastModifiedBy, String lastModifiedAt,
+                    int recordCount, List<Fish> fishList) {
+            this.dataVersion = dataVersion;
+            this.lastModifiedBy = lastModifiedBy;
+            this.lastModifiedAt = lastModifiedAt;
             this.recordCount = recordCount;
             this.fishList = fishList;
         }
@@ -607,10 +644,10 @@ public class ClientHandler implements Runnable {
     }
 
     /**
-     * 从 data 中读取字符串字段，缺失或为 null 时返回空字符串。
+     * 从 data 中读取字符串字段，data 为 null、字段缺失或为 null 时返回空字符串。
      */
     private String getString(Map<String, Object> data, String key) {
-        Object value = data.get(key);
+        Object value = data == null ? null : data.get(key);
         return value == null ? "" : String.valueOf(value).trim();
     }
 
@@ -629,9 +666,12 @@ public class ClientHandler implements Runnable {
     /**
      * 向客户端发送一行 JSON 响应。
      * println 后显式 flush，保证成功、失败和参数错误响应都立即发送，客户端不会一直等待。
+     * 以 writer 为锁，与广播线程向同一客户端发送时消息不交叉。
      */
     private void send(PrintWriter writer, Response<?> response) {
-        writer.println(GSON.toJson(response));
-        writer.flush();
+        synchronized (writer) {
+            writer.println(GSON.toJson(response));
+            writer.flush();
+        }
     }
 }

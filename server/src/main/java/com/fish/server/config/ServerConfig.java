@@ -1,6 +1,8 @@
 package com.fish.server.config;
 
 public class ServerConfig {
+    /** 服务器监听地址，0.0.0.0 表示监听所有网卡，允许局域网其他设备连接 */
+    public static final String BIND_HOST = "0.0.0.0";
     public static final int DEFAULT_PORT = 8888;
     public static final String DATA_DIR = "data";
     public static final String DATA_FILE = "data/fish_real.txt";

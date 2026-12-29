@@ -497,6 +497,9 @@
   "code": 200,
   "message": "刷新成功",
   "data": {
+    "dataVersion": 5,
+    "lastModifiedBy": "管理员",
+    "lastModifiedAt": "2026-12-29 10:00:00",
     "recordCount": 10,
     "fishList": [
       {
@@ -515,49 +518,84 @@
 ~~~
 
 说明：
-- REFRESH 用于重新获取服务器当前完整最新数据
-- data 包含 recordCount（记录数）和 fishList（鱼类列表）
+- REFRESH 用于重新获取服务器当前唯一工作数据，客户端刷新时不能使用本地旧缓存
+- data 包含 dataVersion（数据版本，每次 ADD、UPDATE、DELETE、OPEN、RESTORE 成功后加 1）、
+  lastModifiedBy（最后修改人昵称）、lastModifiedAt（最后修改时间）、
+  recordCount（记录数）和 fishList（鱼类列表）
+- 服务器尚无修改记录时 lastModifiedBy 和 lastModifiedAt 为 "-"
 - 无数据时 fishList 为空数组
 
 
 
 ## 15. CHAT，聊天消息
 
-客户端请求：
+客户端发送请求（登录后才能发送）：
 
 ~~~json
 {
   "type": "CHAT",
   "data": {
-    "nickname": "学生A",
-    "message": "我已经修改了大黄鱼资料",
-    "sendTime": "2026-12-25 20:00:00"
+    "action": "SEND",
+    "sessionId": "S001",
+    "messageId": "M001",
+    "content": "我已经修改了大黄鱼资料",
+    "sendTime": "2026-12-29 10:00:00"
   }
 }
 ~~~
 
-服务器将消息广播给所有在线客户端（包含发送者，作为服务器确认）：
+服务器先广播 CHAT_MESSAGE 给所有在线客户端（包含发送者）：
 
 ~~~json
 {
   "code": 200,
   "message": "收到聊天消息",
   "data": {
-    "type": "CHAT_MESSAGE",
-    "nickname": "学生A",
-    "message": "我已经修改了大黄鱼资料",
-    "sendTime": "2026-12-25 20:00:00"
+    "event": "CHAT_MESSAGE",
+    "messageId": "M001",
+    "senderId": "C001",
+    "username": "admin",
+    "nickname": "管理员",
+    "content": "我已经修改了大黄鱼资料",
+    "sendTime": "2026-12-29 10:00:00"
   }
+}
+~~~
+
+再给发送者单独返回 CHAT_ACK，只表示发送成功：
+
+~~~json
+{
+  "code": 200,
+  "message": "发送成功",
+  "data": {
+    "event": "CHAT_ACK",
+    "messageId": "M001"
+  }
+}
+~~~
+
+失败响应：
+
+~~~json
+{
+  "code": 400,
+  "message": "聊天内容不能为空",
+  "data": null
 }
 ~~~
 
 聊天规则：
 
-- 消息内容不能为空
-- 消息长度不能超过 500 个字符
-- data.type 为 CHAT_MESSAGE，客户端接收线程根据它区分异步广播消息
-- 广播消息是异步推送，不是客户端请求的直接响应
-- 昵称以 CONNECT 登记的为准，sendTime 为空时由服务器生成
+- action 必须为 SEND，其他值返回 400
+- sessionId 必须有效，未登录、会话失效或连接已断开返回 401
+- 消息内容不能为空，不能超过 500 个字符，违反时返回 400
+- messageId 由客户端生成，缺失时由服务器生成，保证一次消息唯一
+- username 和 nickname 由服务器从登录会话中获取，不信任客户端传入值
+- CHAT_MESSAGE 是服务器异步推送事件，统一负责显示聊天内容；
+  CHAT_ACK 只用于确认发送成功，客户端不要把两者当作两条聊天消息显示（可用 messageId 去重）
+- sendTime 为空时由服务器生成
+- 广播时某个客户端发送失败只移除该客户端，不影响其他客户端
 
 ## 16. ANNOTATION，鱼类批注
 

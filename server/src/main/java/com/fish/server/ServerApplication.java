@@ -15,6 +15,7 @@ import com.fish.server.service.FishService;
 import com.fish.server.util.ServerLogger;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 
@@ -22,7 +23,7 @@ import java.net.Socket;
  * 服务器启动入口。
  * 启动流程：
  * 创建日志目录 -> 启动日志系统 -> 加载鱼类数据 -> 加载用户数据
- * -> 监听 8888 -> 循环 accept() -> 为每个客户端创建 ClientHandler 线程 -> 继续等待下一个客户端。
+ * -> 监听 BIND_HOST:DEFAULT_PORT -> 循环 accept() -> 为每个客户端创建 ClientHandler 线程 -> 继续等待下一个客户端。
  */
 public class ServerApplication {
 
@@ -63,22 +64,25 @@ public class ServerApplication {
 
         // 5. 创建聊天、批注、认证和日志查询服务，供所有 ClientHandler 共享
         ClientSessionManager sessionManager = ClientSessionManager.getInstance();
-        ChatService chatService = new ChatService(sessionManager);
+        ChatService chatService = new ChatService(sessionManager, SessionManager.getInstance());
         AnnotationService annotationService = new AnnotationService(repository);
         AuthService authService = new AuthService(userRepository, SessionManager.getInstance());
         LogQueryService logQueryService = new LogQueryService();
 
-        // 6. 创建 ServerSocket，监听默认端口
+        // 6. 创建 ServerSocket，绑定所有网卡监听默认端口，局域网其他设备可以连接
         ServerSocket serverSocket;
         try {
-            serverSocket = new ServerSocket(ServerConfig.DEFAULT_PORT);
+            serverSocket = new ServerSocket(ServerConfig.DEFAULT_PORT, 50,
+                    InetAddress.getByName(ServerConfig.BIND_HOST));
         } catch (IOException e) {
             // 端口被占用等启动期致命错误：记录日志后退出
             ServerLogger.error("服务器启动失败，端口不可用，端口：" + ServerConfig.DEFAULT_PORT, e);
             return;
         }
 
-        ServerLogger.info("服务器已启动，端口：" + ServerConfig.DEFAULT_PORT);
+        ServerLogger.info("服务器已启动");
+        ServerLogger.info("监听地址：" + ServerConfig.BIND_HOST);
+        ServerLogger.info("监听端口：" + ServerConfig.DEFAULT_PORT);
         ServerLogger.info("等待客户端连接...");
 
         // 7. 循环等待客户端连接，服务器异常时记录日志，不直接结束程序
