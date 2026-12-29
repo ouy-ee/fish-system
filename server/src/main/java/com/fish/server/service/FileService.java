@@ -107,6 +107,7 @@ public class FileService {
                 repository.replaceAll(loaded);
                 currentFileName = fileName;
                 dirty = false;
+                DataVersionService.getInstance().recordChange(operator);
                 ServerLogger.info("打开文件成功 operator=" + operator + " fileName=" + fileName + " 共 " + loaded.size() + " 条");
                 OperationLogService.log(operator, "OPEN", fileName, "SUCCESS");
                 return new Response<>(SystemConstants.SUCCESS, "打开文件成功", new FileData(fileName, loaded.size()));
@@ -239,6 +240,7 @@ public class FileService {
                 List<Fish> loaded = repository.readFile(target);
                 repository.replaceAll(loaded);
                 dirty = true;
+                DataVersionService.getInstance().recordChange(operator);
                 ServerLogger.info("恢复成功 operator=" + operator + " fileName=" + fileName + " 共 " + loaded.size()
                         + " 条，恢复结果尚未保存，请确认后执行 SAVE");
                 OperationLogService.log(operator, "RESTORE", fileName, "SUCCESS");

@@ -99,6 +99,18 @@ public class SessionManager {
     }
 
     /**
+     * 按 clientId 查询会话，供登录成功后把会话身份绑定到客户端连接。
+     * 未登录或连接不存在时返回 null。
+     */
+    public Session getSessionByClientId(String clientId) {
+        if (clientId == null) {
+            return null;
+        }
+        String sessionId = sessionIdByClient.get(clientId);
+        return sessionId == null ? null : sessions.get(sessionId);
+    }
+
+    /**
      * 按 clientId 查询会话的用户名，供操作日志解析。未登录或连接不存在时返回 null。
      */
     public String getUsername(String clientId) {

@@ -140,6 +140,7 @@ public class FishService {
             }
             repository.add(fish);
             fileService.markDirty();
+            DataVersionService.getInstance().recordChange(operator);
             ServerLogger.info("新增鱼类成功 operator=" + operator + " id=" + fish.getId());
             OperationLogService.log(operator, "ADD", fish.getId(), "SUCCESS");
             return new Response<>(SystemConstants.SUCCESS, "新增成功", new IdData(fish.getId()));
@@ -171,6 +172,7 @@ public class FishService {
             }
             repository.update(fish);
             fileService.markDirty();
+            DataVersionService.getInstance().recordChange(operator);
             ServerLogger.info("修改鱼类成功 operator=" + operator + " id=" + fish.getId());
             OperationLogService.log(operator, "UPDATE", fish.getId(), "SUCCESS");
             return new Response<>(SystemConstants.SUCCESS, "修改成功", new IdData(fish.getId()));
@@ -199,6 +201,7 @@ public class FishService {
                 return new Response<>(ServerConfig.NOT_FOUND, "鱼类资料不存在", null);
             }
             fileService.markDirty();
+            DataVersionService.getInstance().recordChange(operator);
             ServerLogger.info("删除鱼类成功 operator=" + operator + " id=" + id);
             OperationLogService.log(operator, "DELETE", id, "SUCCESS");
             return new Response<>(SystemConstants.SUCCESS, "删除成功", new IdData(id));
