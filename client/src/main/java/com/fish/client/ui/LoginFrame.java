@@ -326,20 +326,4 @@ public class LoginFrame extends JFrame {
             super.paintComponent(g);
         }
     }
-
-    public JTextField getUsernameField() {
-        return usernameField;
-    }
-
-    public JPasswordField getPasswordField() {
-        return passwordField;
-    }
-
-    public JButton getLoginButton() {
-        return loginButton;
-    }
-
-    public JLabel getStatusLabel() {
-        return statusLabel;
-    }
 }

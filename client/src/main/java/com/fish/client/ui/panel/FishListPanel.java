@@ -211,7 +211,7 @@ public class FishListPanel extends JPanel {
         JLabel label = new JLabel("请调整查询条件或点击“查询”加载数据");
         label.setForeground(UIStyle.TEXT_SECONDARY);
         label.setFont(UIStyle.font(12, Font.PLAIN));
-        label.setAlignmentX(Component.CENTER_ALIGNMENT);
+        label.setAlignmentX(Component.CENTER_ALIGNMENT); //设置对齐方式 X
 
         box.add(title);
         box.add(Box.createVerticalStrut(6));
@@ -413,7 +413,7 @@ public class FishListPanel extends JPanel {
         setBusy(true);
         statusLabel.setText(action + "中...");
         statusLabel.setForeground(UIStyle.PRIMARY);
-
+//        变异线程
         Thread mutationThread = new Thread(() -> {
             String error = null;
             String successMessage = null;
@@ -493,10 +493,6 @@ public class FishListPanel extends JPanel {
 
     public JButton getDeleteButton() {
         return deleteButton;
-    }
-
-    public JButton getDetailButton() {
-        return detailButton;
     }
 
     public JLabel getResultCountLabel() {

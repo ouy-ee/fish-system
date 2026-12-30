@@ -74,11 +74,6 @@ public final class ImageLoader {
         return loadRelative(imagePath.trim().replace('\\', '/'), maxWidth, maxHeight);
     }
 
-    /** 加载服务器返回的受控图片路径（默认尺寸）。 */
-    public static ImageIcon loadByPath(String imagePath) {
-        return loadByPath(imagePath, 320, 240);
-    }
-
     /**
      * 按安全 fishId 加载图片：images/{id}.jpg。
      * 仅在服务器未提供 imagePath（例如 QUERY 结果列表）时作为受控兜底。
@@ -89,11 +84,6 @@ public final class ImageLoader {
             return null;
         }
         return loadRelative(relative, maxWidth, maxHeight);
-    }
-
-    /** 加载默认尺寸图片，用于详情或对比展示。 */
-    public static ImageIcon load(String fishId) {
-        return load(fishId, 320, 240);
     }
 
     private static ImageIcon loadRelative(String relative, int maxWidth, int maxHeight) {

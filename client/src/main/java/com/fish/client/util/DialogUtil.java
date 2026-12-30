@@ -8,14 +8,6 @@ public final class DialogUtil {
     private DialogUtil() {
     }
 
-    public static void showNicknameRequired(Component parent) {
-        showWarning(parent, "昵称不能为空");
-    }
-
-    public static void showServerUnavailable(Component parent) {
-        showServerUnavailable(parent, "127.0.0.1:8888");
-    }
-
     /** 服务器未启动或不可达提示，address 为实际填写的服务器地址与端口。 */
     public static void showServerUnavailable(Component parent, String address) {
         String target = address == null || address.isBlank() ? "127.0.0.1:8888" : address.trim();
@@ -25,14 +17,6 @@ public final class DialogUtil {
 
     public static void showConnectionFailed(Component parent, String message) {
         showError(parent, message == null || message.isBlank() ? "连接失败" : message);
-    }
-
-    public static void showServerError(Component parent, String message) {
-        showError(parent, message == null || message.isBlank() ? "服务器返回错误" : message);
-    }
-
-    public static void showConnectionSuccess(Component parent) {
-        JOptionPane.showMessageDialog(parent, "连接成功", "提示", JOptionPane.INFORMATION_MESSAGE);
     }
 
     public static void showConnectFirst(Component parent) {
@@ -150,18 +134,6 @@ public final class DialogUtil {
             };
         }
         showErrorWithTitle(parent, message, "登录失败");
-    }
-
-    /** 根据状态码给出权限/会话失效的中文提示，优先使用服务器返回的 message。 */
-    public static String authErrorMessage(int code, String serverMessage) {
-        if (serverMessage != null && !serverMessage.isBlank()) {
-            return serverMessage;
-        }
-        return switch (code) {
-            case 401 -> "未登录或会话已失效，请重新登录";
-            case 403 -> "当前角色没有执行该操作的权限";
-            default -> "操作失败，请稍后重试";
-        };
     }
 
     private static void showWarning(Component parent, String message) {

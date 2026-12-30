@@ -137,10 +137,6 @@ public class ClientFileService {
             return code;
         }
 
-        public SocketClient.FailureType getFailureType() {
-            return failureType;
-        }
-
         /** 是否为请求超时（客户端等待响应超过读超时时间）。 */
         public boolean isTimeout() {
             return failureType == SocketClient.FailureType.TIMEOUT;

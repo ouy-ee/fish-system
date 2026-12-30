@@ -114,9 +114,4 @@ public class FishDetailDialog extends JDialog {
         worker.setDaemon(true);
         worker.start();
     }
-
-    /** 供外部读取当前详情面板（便于测试与联调）。 */
-    public FishDetailPanel getDetailPanel() {
-        return detailPanel;
-    }
 }

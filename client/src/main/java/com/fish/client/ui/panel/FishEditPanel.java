@@ -94,8 +94,7 @@ public class FishEditPanel extends JPanel {
             panel.setFish(initial);
         }
 
-        Window owner = parent instanceof Frame ? (Frame) parent
-                : (parent instanceof Dialog ? (Dialog) parent : null);
+        Window owner = parent instanceof Frame ? (Frame) parent : (parent instanceof Dialog ? (Dialog) parent : null); //instanceof用来运行时判断对象是不是某个类型
         JDialog dialog = new JDialog(owner, editMode ? "修改鱼类资料" : "新增鱼类资料",
                 Dialog.ModalityType.APPLICATION_MODAL);
         dialog.setContentPane(panel);
@@ -118,22 +117,11 @@ public class FishEditPanel extends JPanel {
             }
         });
 
-        // Enter 保存、Esc 取消
-        panel.getRootPane().setDefaultButton(panel.saveButton);
-        KeyStroke esc = KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0);
-        panel.getRootPane().registerKeyboardAction(
-                event -> dialog.dispose(), esc, JComponent.WHEN_IN_FOCUSED_WINDOW);
-
         dialog.pack();
         dialog.setMinimumSize(new Dimension(560, 500));
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);
         return submitted[0];
-    }
-
-    /** 兼容旧入口：不传完整工作数据。 */
-    public static Fish showDialog(Component parent, Fish initial) {
-        return showDialog(parent, initial, null);
     }
 
     private JPanel createFormPanel() {
@@ -271,26 +259,6 @@ public class FishEditPanel extends JPanel {
         fish.setSourceRef(trimToNull(sourceRefField.getText()));
         fish.setDescription(trimToNull(descriptionArea.getText()));
         return fish;
-    }
-
-    public boolean isEditMode() {
-        return editMode;
-    }
-
-    public JButton getSaveButton() {
-        return saveButton;
-    }
-
-    public JButton getCancelButton() {
-        return cancelButton;
-    }
-
-    public JComboBox<String> getFamilyCombo() {
-        return familyCombo;
-    }
-
-    public JComboBox<String> getHabitatCombo() {
-        return habitatCombo;
     }
 
     private static void fillComboOptions(JComboBox<String> combo, List<String> options) {

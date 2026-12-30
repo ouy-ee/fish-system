@@ -275,36 +275,4 @@ public class AdminLogPanel extends JPanel {
         prevButton.setEnabled(enabled && currentPage > 1);
         nextButton.setEnabled(enabled && currentPage < totalPages);
     }
-
-    public JTextField getDateField() {
-        return dateField;
-    }
-
-    public JTextField getKeywordField() {
-        return keywordField;
-    }
-
-    public JComboBox<Integer> getPageSizeCombo() {
-        return pageSizeCombo;
-    }
-
-    public JTextArea getLogArea() {
-        return logArea;
-    }
-
-    public JLabel getPageInfoLabel() {
-        return pageInfoLabel;
-    }
-
-    public JButton getQueryButton() {
-        return queryButton;
-    }
-
-    public JButton getPrevButton() {
-        return prevButton;
-    }
-
-    public JButton getNextButton() {
-        return nextButton;
-    }
 }

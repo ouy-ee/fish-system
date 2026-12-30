@@ -53,12 +53,4 @@ public class UserInfoPanel extends JPanel {
         roleLabel.setText("角色：" + PermissionViewUtil.roleDisplayName(role));
         UIStyle.styleRoleBadge(roleLabel, session.isAdmin());
     }
-
-    public JLabel getUserLabel() {
-        return userLabel;
-    }
-
-    public JLabel getRoleLabel() {
-        return roleLabel;
-    }
 }

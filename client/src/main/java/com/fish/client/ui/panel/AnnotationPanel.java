@@ -220,7 +220,7 @@ public class AnnotationPanel extends JPanel {
                 loadAnnotations(fishId);
             });
         }, "fish-annotation-add-thread");
-        worker.setDaemon(true);
+        worker.setDaemon(true); //守护进程
         worker.start();
     }
 
@@ -233,25 +233,5 @@ public class AnnotationPanel extends JPanel {
         String author = annotation.nickname().isEmpty() ? "匿名" : annotation.nickname();
         String time = annotation.createdAt().isEmpty() ? "" : " [" + annotation.createdAt() + "]";
         return author + time + "：" + annotation.content();
-    }
-
-    public Fish getCurrentFish() {
-        return currentFish;
-    }
-
-    public JLabel getFishLabel() {
-        return fishLabel;
-    }
-
-    public DefaultListModel<String> getListModel() {
-        return listModel;
-    }
-
-    public JTextField getInputField() {
-        return inputField;
-    }
-
-    public JButton getAddButton() {
-        return addButton;
     }
 }
