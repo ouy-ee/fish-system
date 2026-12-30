@@ -148,7 +148,7 @@ public class SocketClient implements AutoCloseable {
         readerThread.setDaemon(true);
         readerThread.start();
     }
-
+//    读取循环
     private void readLoop(BufferedReader input) {
         while (!closing) {
             String line;
@@ -253,7 +253,7 @@ public class SocketClient implements AutoCloseable {
         awaitingResponse = true;
         try {
             writer.println(gson.toJson(request));
-            writer.flush();
+            writer.flush(); //冲洗
             String line = responseQueue.poll(timeoutSeconds, TimeUnit.SECONDS);
             if (line == null) {
                 return new RequestOutcome(null, FailureType.TIMEOUT, "请求超时，请稍后重试", 0);

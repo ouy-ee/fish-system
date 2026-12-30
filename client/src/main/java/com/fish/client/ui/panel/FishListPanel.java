@@ -478,28 +478,4 @@ public class FishListPanel extends JPanel {
     public FishTableModel getTableModel() {
         return tableModel;
     }
-
-    public JTable getTable() {
-        return table;
-    }
-
-    public JButton getAddButton() {
-        return addButton;
-    }
-
-    public JButton getUpdateButton() {
-        return updateButton;
-    }
-
-    public JButton getDeleteButton() {
-        return deleteButton;
-    }
-
-    public JLabel getResultCountLabel() {
-        return resultCountLabel;
-    }
-
-    public JLabel getStatusLabel() {
-        return statusLabel;
-    }
 }
