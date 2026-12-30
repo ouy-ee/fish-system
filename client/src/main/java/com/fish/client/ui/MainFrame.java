@@ -213,13 +213,6 @@ public class MainFrame extends JFrame {
                 Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
         getRootPane().registerKeyboardAction(event -> refreshFromServer(),
                 ctrlR, JComponent.WHEN_IN_FOCUSED_WINDOW);
-        KeyStroke ctrlS = KeyStroke.getKeyStroke(KeyEvent.VK_S,
-                Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
-        getRootPane().registerKeyboardAction(event -> {
-            if (PermissionViewUtil.hasPermission(session, PermissionViewUtil.PERM_SAVE)) {
-                fileMenuBar.triggerSave();
-            }
-        }, ctrlS, JComponent.WHEN_IN_FOCUSED_WINDOW);
     }
 
     private JPanel createContentPane() {
@@ -474,69 +467,5 @@ public class MainFrame extends JFrame {
 
     private String getConnectedNickname() {
         return connectedNickname;
-    }
-
-    public SessionContext getSession() {
-        return session;
-    }
-
-    public UserInfoPanel getUserInfoPanel() {
-        return userInfoPanel;
-    }
-
-    public JButton getRefreshButton() {
-        return refreshButton;
-    }
-
-    public JButton getLogoutButton() {
-        return logoutButton;
-    }
-
-    public JLabel getServerAddressLabel() {
-        return serverAddressLabel;
-    }
-
-    public JLabel getConnectionStatusLabel() {
-        return connectionStatusLabel;
-    }
-
-    public JLabel getServerNameLabel() {
-        return serverNameLabel;
-    }
-
-    public JLabel getServerVersionLabel() {
-        return serverVersionLabel;
-    }
-
-    public FishQueryPanel getQueryPanel() {
-        return queryPanel;
-    }
-
-    public ChatPanel getChatPanel() {
-        return chatPanel;
-    }
-
-    public AnnotationPanel getAnnotationPanel() {
-        return annotationPanel;
-    }
-
-    public ComparePanel getComparePanel() {
-        return comparePanel;
-    }
-
-    public AdminLogPanel getAdminLogPanel() {
-        return adminLogPanel;
-    }
-
-    public JTabbedPane getTabbedPane() {
-        return tabbedPane;
-    }
-
-    public FileMenuBar getFileMenuBar() {
-        return fileMenuBar;
-    }
-
-    public JLabel getFileStatusLabel() {
-        return fileStatusLabel;
     }
 }

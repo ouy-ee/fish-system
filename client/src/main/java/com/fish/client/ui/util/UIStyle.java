@@ -4,6 +4,7 @@ import javax.swing.*;
 import javax.swing.border.Border;
 import javax.swing.border.CompoundBorder;
 import javax.swing.border.EmptyBorder;
+import javax.swing.border.LineBorder;
 import javax.swing.plaf.basic.BasicButtonUI;
 import javax.swing.plaf.basic.BasicComboBoxUI;
 import javax.swing.plaf.basic.BasicComboPopup;
@@ -18,20 +19,15 @@ import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.geom.Arc2D;
-import java.awt.geom.Ellipse2D;
-import java.awt.geom.Line2D;
-import java.awt.geom.Path2D;
-import java.awt.geom.RoundRectangle2D;
-import java.awt.image.BufferedImage;
 import java.util.HashSet;
 import java.util.Set;
 
 /**
- * 统一样式底座：集中定义配色、字体、圆角与内边距、按钮工厂、卡片边框、输入控件与表格渲染。
+ * 统一样式底座：集中定义配色、字体、内边距、按钮工厂、卡片边框、输入控件与表格渲染。
  *
- * <p>对应 docs/界面优化任务.md 第 4.1、4.2、10.1、10.10 节。所有组件均使用 Java2D 自绘
- * 或 Swing 基础 UI 定制，不引入第三方依赖；只负责视觉呈现，不触碰网络、服务与权限逻辑。</p>
+ * <p>对应 docs/界面优化任务.md 第 4.1、4.2、10.1、10.10 节。所有组件均使用 Swing 基础属性、
+ * 标准 Border 与基础 Graphics 直角绘制
+ * 只负责视觉呈现，不触碰网络、服务与权限逻辑。</p>
  */
 public final class UIStyle {
 
@@ -43,7 +39,6 @@ public final class UIStyle {
     public static final Color PRIMARY_PRESSED = color("#083649");
     public static final Color ACCENT = color("#1E8FA3");
     public static final Color ACCENT_SOFT = color("#E5F2F6");
-    public static final Color ACCENT_BRIGHT = color("#7DD3E8");
     public static final Color PAGE_BG = color("#F2F6F9");
     public static final Color CARD_BG = color("#FFFFFF");
     public static final Color BORDER = color("#DCE6ED");
@@ -52,31 +47,21 @@ public final class UIStyle {
     public static final Color TABLE_STRIPE_BG = color("#FAFCFE");
     public static final Color TEXT = color("#1B2A35");
     public static final Color TEXT_SECONDARY = color("#647480");
-    public static final Color TEXT_ON_DARK = color("#F4FAFC");
-    public static final Color TEXT_ON_DARK_MUTED = color("#B9CCD8");
     public static final Color HERO_START = color("#0A2B42");
-    public static final Color HERO_END = color("#114D65");
     /** 浅色顶栏背景：清爽的浅蓝灰，与工作区自然衔接。 */
     public static final Color HERO_LIGHT = color("#E8F1F7");
-    public static final Color HERO_CARD = new Color(255, 255, 255, 18);
-    public static final Color HERO_CARD_BORDER = new Color(255, 255, 255, 38);
     public static final Color PILL_BG = color("#EEF3F6");
     public static final Color PILL_HOVER = color("#E2EAF0");
     public static final Color SUCCESS = color("#18794E");
-    public static final Color SUCCESS_BRIGHT = color("#6FE0B0");
     public static final Color WARNING = color("#B7791F");
-    public static final Color WARNING_BRIGHT = color("#F6C768");
     public static final Color DANGER = color("#B63A3A");
     public static final Color DANGER_HOVER = color("#9B2E2E");
-    public static final Color DANGER_BRIGHT = color("#F4A3A3");
     public static final Color DISABLED_BG = color("#EDF1F4");
     public static final Color DISABLED_TEXT = color("#9AA8B4");
     public static final Color SELECTION_BG = color("#D8EDF5");
 
     public static final int CARD_RADIUS = 14;
-    public static final int PILL_RADIUS = 11;
     public static final int CARD_PADDING = 16;
-    public static final int COMPONENT_GAP = 12;
     public static final int ROW_HEIGHT = 34;
     public static final int FONT_SIZE_BODY = 13;
     public static final int FONT_SIZE_SECTION = 16;
@@ -126,7 +111,7 @@ public final class UIStyle {
         return font(size, Font.BOLD);
     }
 
-    /** 全局默认样式：统一对话框、提示框与未单独定制的 Swing 组件。 */
+    /** 全局默认样式：统一对话框、提示框与 Swing 组件。 */
     public static void installGlobalStyle() {
         try {
             UIManager.put("Label.font", bodyFont());
@@ -162,7 +147,7 @@ public final class UIStyle {
         } catch (RuntimeException ignored) {
             // 无图形环境或 L&F 尚未初始化时忽略，组件自身仍会应用样式
         }
-        // 按需求移除所有悬浮提示标签：全局禁用 Tooltip 气泡，界面不再弹出任何黄色提示框。
+        // 移除所有悬浮提示标签
         ToolTipManager.sharedInstance().setEnabled(false);
     }
 
@@ -170,38 +155,26 @@ public final class UIStyle {
     // 卡片、玻璃面板与基础标签
     // ------------------------------------------------------------------
 
-    /** 圆角卡片。使用自绘圆角背景，避免 JPanel 方形底色在圆角外露出。 */
+    /** 直角卡片：不透明填充用组件背景色，半透明填充用基础 Graphics 直角填充，描边交给 LineBorder。 */
     public static class CardPanel extends JPanel {
         private final Color fill;
-        private final Color stroke;
-        private final int radius;
 
         public CardPanel(LayoutManager layout, Color fill, Color stroke, int radius) {
             super(layout);
             this.fill = fill;
-            this.stroke = stroke;
-            this.radius = radius;
-            setOpaque(false);
+            boolean solid = fill != null && fill.getAlpha() == 255;
+            setOpaque(solid);
             setBackground(fill);
+            if (stroke != null) {
+                setBorder(new LineBorder(stroke, 1));
+            }
         }
 
         @Override
         protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                int w = getWidth();
-                int h = getHeight();
-                if (fill.getAlpha() > 0) {
-                    g2.setColor(fill);
-                    g2.fillRoundRect(0, 0, w - 1, h - 1, radius, radius);
-                }
-                if (stroke != null) {
-                    g2.setColor(stroke);
-                    g2.drawRoundRect(0, 0, w - 1, h - 1, radius, radius);
-                }
-            } finally {
-                g2.dispose();
+            if (!isOpaque() && fill != null) {
+                g.setColor(fill);
+                g.fillRect(0, 0, getWidth(), getHeight());
             }
             super.paintComponent(g);
         }
@@ -217,44 +190,18 @@ public final class UIStyle {
 
     public static JPanel card(LayoutManager layout, int top, int left, int bottom, int right) {
         CardPanel panel = new CardPanel(layout, CARD_BG, BORDER, CARD_RADIUS);
-        panel.setBorder(new EmptyBorder(top, left, bottom, right));
+        panel.setBorder(new CompoundBorder(panel.getBorder(),
+                new EmptyBorder(top, left, bottom, right)));
         return panel;
-    }
-
-    /** 深色顶栏上的半透明玻璃卡片。 */
-    public static JPanel glass(LayoutManager layout, int top, int left, int bottom, int right) {
-        CardPanel panel = new CardPanel(layout, HERO_CARD, HERO_CARD_BORDER, 12);
-        panel.setBorder(new EmptyBorder(top, left, bottom, right));
-        return panel;
-    }
-
-    public static JLabel captionLabel(String text) {
-        JLabel label = new JLabel(text);
-        label.setFont(font(12, Font.BOLD));
-        label.setForeground(TEXT_SECONDARY);
-        return label;
-    }
-
-    public static JLabel sectionTitle(String text) {
-        JLabel label = new JLabel(text);
-        label.setFont(boldFont(FONT_SIZE_SECTION));
-        label.setForeground(TEXT);
-        return label;
     }
 
     // ------------------------------------------------------------------
     // 边框与按钮
     // ------------------------------------------------------------------
 
-    /** 卡片/面板描边：浅灰圆角边框 + 内边距。 */
-    public static Border cardBorder() {
-        return new CompoundBorder(new RoundedBorder(BORDER, CARD_RADIUS),
-                new EmptyBorder(CARD_PADDING, CARD_PADDING, CARD_PADDING, CARD_PADDING));
-    }
-
     /** 仅描边（不含内边距），用于需要自定义内边距的容器。 */
     public static Border lineBorder() {
-        return new RoundedBorder(BORDER, CARD_RADIUS);
+        return new LineBorder(BORDER, 1);
     }
 
     /** 主操作按钮：主色实心白字。 */
@@ -262,17 +209,9 @@ public final class UIStyle {
         return styledButton(text, ButtonKind.PRIMARY, null);
     }
 
-    public static JButton primaryButton(String text, IconKind icon) {
-        return styledButton(text, ButtonKind.PRIMARY, icon);
-    }
-
     /** 次操作按钮：浅灰底深字。 */
     public static JButton secondaryButton(String text) {
         return styledButton(text, ButtonKind.SECONDARY, null);
-    }
-
-    public static JButton secondaryButton(String text, IconKind icon) {
-        return styledButton(text, ButtonKind.SECONDARY, icon);
     }
 
     /** 危险操作按钮：红色系。 */
@@ -280,35 +219,9 @@ public final class UIStyle {
         return styledButton(text, ButtonKind.DANGER, null);
     }
 
-    public static JButton dangerButton(String text, IconKind icon) {
-        return styledButton(text, ButtonKind.DANGER, icon);
-    }
-
-    /** 工具栏胶囊按钮：浅灰圆角底。 */
-    public static JButton toolbarButton(String text) {
-        return styledButton(text, ButtonKind.TOOLBAR, null);
-    }
-
-    public static JButton toolbarButton(String text, IconKind icon) {
-        return styledButton(text, ButtonKind.TOOLBAR, icon);
-    }
-
     /** 深色顶栏上的白色主按钮。 */
     public static JButton lightButton(String text) {
         return styledButton(text, ButtonKind.LIGHT);
-    }
-
-    public static JButton lightButton(String text, IconKind icon) {
-        return styledButton(text, ButtonKind.LIGHT, icon);
-    }
-
-    /** 深色顶栏上的描边按钮。 */
-    public static JButton ghostButton(String text) {
-        return styledButton(text, ButtonKind.GHOST);
-    }
-
-    public static JButton ghostButton(String text, IconKind icon) {
-        return styledButton(text, ButtonKind.GHOST, icon);
     }
 
     public static JButton styledButton(String text, ButtonKind kind) {
@@ -337,17 +250,21 @@ public final class UIStyle {
      */
     public static void applyButtonStyle(AbstractButton button, ButtonKind kind) {
         ButtonState state = new ButtonState(kind);
-        button.setUI(new RoundedButtonUI(state));
+        button.setUI(new BasicButtonUI());
         button.setFont(boldFont(FONT_SIZE_BODY));
-        button.setContentAreaFilled(false);
-        button.setBorderPainted(false);
-        button.setOpaque(false);
+        button.setContentAreaFilled(true);
+        button.setBorderPainted(true);
+        button.setOpaque(true);
         button.setFocusPainted(false);
         button.setRolloverEnabled(false);
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBorder(new EmptyBorder(8, 15, 8, 15));
+        Border padding = new EmptyBorder(8, 15, 8, 15);
+        Color outline = state.outline();
+        button.setBorder(outline == null ? padding
+                : new CompoundBorder(new LineBorder(outline, 1), padding));
         button.addMouseListener(state);
-        button.setForeground(state.normalForeground());
+        button.addChangeListener(event -> state.apply(button));
+        state.apply(button);
     }
 
     // ------------------------------------------------------------------
@@ -369,50 +286,10 @@ public final class UIStyle {
         field.setSelectedTextColor(TEXT);
         field.setMargin(new Insets(0, 0, 0, 0));
         field.setBorder(new CompoundBorder(
-                new FocusBorder(BORDER, PRIMARY, 9),
+                new FocusBorder(BORDER, PRIMARY),
                 new EmptyBorder(paddingY, 11, paddingY, 11)));
         field.setOpaque(true);
         installFocusRepaint(field, field);
-    }
-
-    /** 组合输入框容器：与 styleText 一致的圆角描边，用于容纳内嵌按钮（如密码眼睛）。 */
-    public static void styleInputGroup(JComponent group) {
-        styleInputGroup(group, null, 8);
-    }
-
-    public static void styleInputGroup(JComponent group, JComponent focusTarget, int paddingY) {
-        group.setBackground(CARD_BG);
-        group.setOpaque(true);
-        group.setBorder(new CompoundBorder(
-                new FocusTargetBorder(focusTarget, BORDER, PRIMARY, 10),
-                new EmptyBorder(paddingY, 12, paddingY, 3)));
-        if (focusTarget != null) {
-            focusTarget.addFocusListener(new FocusAdapter() {
-                @Override
-                public void focusGained(FocusEvent event) {
-                    group.repaint();
-                }
-
-                @Override
-                public void focusLost(FocusEvent event) {
-                    group.repaint();
-                }
-            });
-        }
-    }
-
-    /** 嵌入式文本框：取消自身边框，交由外层组合容器承载圆角描边。 */
-    public static void styleEmbeddedText(JTextField field) {
-        field.setUI(new BasicTextFieldUI());
-        field.setFont(bodyFont());
-        field.setForeground(TEXT);
-        field.setCaretColor(PRIMARY);
-        field.setSelectionColor(SELECTION_BG);
-        field.setSelectedTextColor(TEXT);
-        field.setMargin(new Insets(0, 0, 0, 0));
-        field.setBorder(null);
-        field.setOpaque(false);
-        field.setBackground(CARD_BG);
     }
 
     /** 统一多行文本区域样式。 */
@@ -476,9 +353,9 @@ public final class UIStyle {
     // 滚动条、列表、表格、标签页
     // ------------------------------------------------------------------
 
-    /** 统一滚动区域：浅灰圆角边框、透明轨道与细圆角滑块。 */
+    /** 统一滚动区域：浅灰直角边框、透明轨道与细直角滑块。 */
     public static void styleScrollPane(JScrollPane scroll) {
-        scroll.setBorder(new RoundedBorder(BORDER, 12));
+        scroll.setBorder(new LineBorder(BORDER, 1));
         scroll.setBackground(CARD_BG);
         scroll.getViewport().setBackground(CARD_BG);
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
@@ -532,7 +409,7 @@ public final class UIStyle {
         table.getTableHeader().setOpaque(true);
     }
 
-    /** 统一标签页样式：柔和药丸选中态与充足留白。 */
+    /** 统一标签页样式：直角选中底色与充足留白。 */
     public static void styleTabbedPane(JTabbedPane tabs) {
         tabs.setFont(boldFont(FONT_SIZE_BODY));
         tabs.setForeground(TEXT_SECONDARY);
@@ -546,14 +423,8 @@ public final class UIStyle {
                 if (!isSelected) {
                     return;
                 }
-                Graphics2D g2 = (Graphics2D) g.create();
-                try {
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    g2.setColor(ACCENT_SOFT);
-                    g2.fillRoundRect(x + 6, y + 7, w - 12, h - 14, 20, 20);
-                } finally {
-                    g2.dispose();
-                }
+                g.setColor(ACCENT_SOFT);
+                g.fillRect(x + 6, y + 7, w - 12, h - 14);
             }
 
             @Override
@@ -603,9 +474,9 @@ public final class UIStyle {
         });
     }
 
-    /** 统一下拉菜单样式：白色圆角面板与柔和内边距、浅灰分隔线。 */
+    /** 统一下拉菜单样式：白色直角面板与柔和内边距、浅灰分隔线。 */
     public static void stylePopupMenu(JPopupMenu popup) {
-        popup.setBorder(new CompoundBorder(new RoundedBorder(BORDER, 10),
+        popup.setBorder(new CompoundBorder(new LineBorder(BORDER, 1),
                 new EmptyBorder(6, 6, 6, 6)));
         popup.setBackground(CARD_BG);
         for (Component comp : popup.getComponents()) {
@@ -652,118 +523,23 @@ public final class UIStyle {
     // 图标与品牌元素
     // ------------------------------------------------------------------
 
-    /** 应用图标：主色渐变圆角方块 + 白色鱼形，用于窗口标题栏与品牌标识。 */
-    public static BufferedImage appIconImage(int size) {
-        BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g2 = image.createGraphics();
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            GradientPaint paint = new GradientPaint(0, 0, color("#0C3C57"),
-                    size, size, color("#1D91A5"));
-            g2.setPaint(paint);
-            double radius = size * 0.30;
-            g2.fill(new RoundRectangle2D.Double(0, 0, size, size, radius, radius));
-
-            // 水波纹，增加图标的海洋主题层次
-            g2.setColor(new Color(255, 255, 255, 35));
-            g2.setStroke(new BasicStroke(Math.max(1f, size * 0.035f), BasicStroke.CAP_ROUND,
-                    BasicStroke.JOIN_ROUND));
-            Path2D.Double wave = new Path2D.Double();
-            wave.moveTo(size * 0.14, size * 0.76);
-            wave.curveTo(size * 0.30, size * 0.64, size * 0.42, size * 0.86, size * 0.58, size * 0.74);
-            wave.curveTo(size * 0.72, size * 0.64, size * 0.82, size * 0.80, size * 0.90, size * 0.70);
-            g2.draw(wave);
-
-            drawFish(g2, size * 0.50, size * 0.44, size * 0.050, Color.WHITE, size * 0.02f);
-
-            // 顶部高光
-            g2.setColor(new Color(255, 255, 255, 20));
-            g2.fill(new Ellipse2D.Double(-size * 0.18, -size * 0.30, size * 0.80, size * 0.75));
-        } finally {
-            g2.dispose();
-        }
-        return image;
+    private static int px(double value) {
+        return (int) Math.round(value);
     }
 
-    /** 应用图标 JLabel，用于登录页与主界面品牌位。 */
-    public static JLabel appLogo(int size) {
-        JLabel label = new JLabel(new ImageIcon(appIconImage(size)));
-        label.setHorizontalAlignment(SwingConstants.CENTER);
-        label.setVerticalAlignment(SwingConstants.CENTER);
-        label.setBorder(new EmptyBorder(0, 0, 0, 0));
-        return label;
-    }
-
-    public static Image appIcon(int size) {
-        return new ImageIcon(appIconImage(size)).getImage();
-    }
-
-    /** 自绘鱼形；scale 约为图标宽度的 1/20。 */
-    private static void drawFish(Graphics2D g2, double cx, double cy, double scale,
-                                 Color color, float strokeWidth) {
-        double s = scale;
-        Path2D.Double body = new Path2D.Double();
-        body.moveTo(cx - 9 * s, cy);
-        body.curveTo(cx - 3 * s, cy - 6.4 * s, cx + 4.4 * s, cy - 5.2 * s, cx + 8.2 * s, cy);
-        body.curveTo(cx + 4.4 * s, cy + 5.2 * s, cx - 3 * s, cy + 6.4 * s, cx - 9 * s, cy);
-        body.closePath();
-
-        Path2D.Double tail = new Path2D.Double();
-        tail.moveTo(cx + 7 * s, cy);
-        tail.lineTo(cx + 13.2 * s, cy - 5.2 * s);
-        tail.lineTo(cx + 13.2 * s, cy + 5.2 * s);
-        tail.closePath();
-
-        g2.setColor(color);
-        g2.fill(body);
-        g2.fill(tail);
-        g2.setStroke(new BasicStroke(Math.max(1f, strokeWidth), BasicStroke.CAP_ROUND,
-                BasicStroke.JOIN_ROUND));
-        g2.draw(body);
-        g2.draw(tail);
+    /** 基础 Graphics 绘制鱼形（椭圆鱼身 + 三角鱼尾 + 眼睛）；s 为单个逻辑单位的像素尺寸。 */
+    private static void drawFish(Graphics g, double cx, double cy, double s, Color color) {
+        g.setColor(color);
+        g.fillOval(px(cx - 9 * s), px(cy - 5 * s), px(17 * s), px(10 * s));
+        int[] tailX = {px(cx + 7 * s), px(cx + 13 * s), px(cx + 13 * s)};
+        int[] tailY = {px(cy), px(cy - 5 * s), px(cy + 5 * s)};
+        g.fillPolygon(tailX, tailY, 3);
 
         // 眼睛用主色镂空，避免白色鱼形过于生硬
-        g2.setColor(color.equals(Color.WHITE) ? new Color(14, 90, 120)
+        g.setColor(color.equals(Color.WHITE) ? PRIMARY
                 : new Color(color.getRed(), color.getGreen(), color.getBlue(), 0));
-        g2.fill(new Ellipse2D.Double(cx - 4.2 * s, cy - 1.5 * s, 2.6 * s, 2.6 * s));
-    }
-
-    /** 眼睛图标：visible=true 为睁眼（密码可见），false 为闭眼带斜杠（密码隐藏）。 */
-    public static Icon eyeIcon(boolean visible) {
-        return new EyeIcon(visible);
-    }
-
-    /** 取显示名的首字（用于圆形头像徽章），空值返回 "?"。 */
-    public static String initial(String text) {
-        return text == null || text.isBlank() ? "?" : text.trim().substring(0, 1).toUpperCase();
-    }
-
-    /** 圆形头像徽章：深海蓝底白字，显示用户名首字。 */
-    public static JLabel avatarBadge(String text) {
-        JLabel label = new JLabel(initial(text), SwingConstants.CENTER);
-        label.setPreferredSize(new Dimension(36, 36));
-        label.setFont(boldFont(15));
-        label.setForeground(CARD_BG);
-        label.setOpaque(false);
-        label.setHorizontalAlignment(SwingConstants.CENTER);
-        label.setVerticalAlignment(SwingConstants.CENTER);
-        label.setUI(new BadgeLabelUI(PRIMARY, null, true));
-        return label;
-    }
-
-    /** 深色顶栏头像：白色圆底 + 主色首字，在深色背景上保持清晰识别度。 */
-    public static JLabel avatarBadgeDark(String text) {
-        JLabel label = new JLabel(initial(text), SwingConstants.CENTER);
-        label.setPreferredSize(new Dimension(36, 36));
-        label.setFont(boldFont(15));
-        label.setForeground(PRIMARY);
-        label.setOpaque(false);
-        label.setHorizontalAlignment(SwingConstants.CENTER);
-        label.setVerticalAlignment(SwingConstants.CENTER);
-        label.setUI(new BadgeLabelUI(CARD_BG, null, true));
-        return label;
+        int eye = Math.max(2, px(2.6 * s));
+        g.fillOval(px(cx - 5 * s), px(cy - 2 * s), eye, eye);
     }
 
     /** 角色胶囊徽章：ADMIN 用主色浅底，其它角色用中性浅灰底。 */
@@ -775,16 +551,6 @@ public final class UIStyle {
         label.setUI(new BadgeLabelUI(
                 admin ? color("#E0EEF8") : PILL_BG,
                 admin ? color("#BAD8EC") : BORDER, false));
-    }
-
-    /** 深色顶栏角色胶囊：半透明白底白字。 */
-    public static void styleRoleBadgeOnDark(JLabel label) {
-        label.setFont(boldFont(11));
-        label.setForeground(TEXT_ON_DARK);
-        label.setOpaque(false);
-        label.setBorder(new EmptyBorder(2, 9, 2, 9));
-        label.setUI(new BadgeLabelUI(new Color(255, 255, 255, 30),
-                new Color(255, 255, 255, 70), false));
     }
 
     /** 状态圆点：语义色实心小圆，用于状态卡片前标识。 */
@@ -822,7 +588,7 @@ public final class UIStyle {
     }
 
     /**
-     * 眼睛图标：用 Java2D 自绘，跨平台一致。
+     * 眼睛图标：用基础 Graphics 折线绘制，跨平台一致。
      * visible=true 睁眼（密码可见），false 闭眼带斜杠（密码隐藏）。
      */
     static class EyeIcon implements Icon {
@@ -845,46 +611,48 @@ public final class UIStyle {
 
         @Override
         public void paintIcon(Component c, Graphics g, int x, int y) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.translate(x, y);
-                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                Color color = c != null && c.isEnabled() ? TEXT_SECONDARY : DISABLED_TEXT;
-                g2.setColor(color);
+            Color color = c != null && c.isEnabled() ? TEXT_SECONDARY : DISABLED_TEXT;
+            g.setColor(color);
+            // 上下两条折线近似眼睛轮廓
+            polyline(g, x, y,
+                    2, 10, 5, 4.5, 10, 2, 15, 4.5, 18, 10,
+                    15, 15.5, 10, 18, 5, 15.5, 2, 10);
 
-                Path2D.Double outline = new Path2D.Double();
-                outline.moveTo(2, 10);
-                outline.quadTo(10, 1.5, 18, 10);
-                outline.quadTo(10, 18.5, 2, 10);
-                outline.closePath();
-                g2.draw(outline);
-
-                if (visible) {
-                    g2.fill(new Ellipse2D.Double(7.2, 6.2, 5.6, 5.6));
-                    g2.setColor(CARD_BG);
-                    g2.fill(new Ellipse2D.Double(8.2, 7.2, 1.6, 1.6));
-                } else {
-                    g2.setColor(DANGER);
-                    g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                    g2.draw(new Line2D.Double(3.5, 16.5, 16.5, 3.5));
-                }
-            } finally {
-                g2.dispose();
+            if (visible) {
+                g.fillOval(x + 7, y + 6, 6, 6);
+                g.setColor(CARD_BG);
+                g.fillOval(x + 8, y + 7, 2, 2);
+            } else {
+                g.setColor(DANGER);
+                g.drawLine(x + 4, y + 16, x + 16, y + 4);
             }
         }
     }
 
-    /** 16×16 线条图标：统一圆角线帽与 1.6px 线宽，绘制在固定坐标系后按需缩放。 */
+    /** 在 16×16 逻辑坐标系下按 scale 缩放绘制折线（坐标成对传入）。 */
+    private static void polyline(Graphics g, int ox, int oy, double... coords) {
+        int count = coords.length / 2;
+        int[] xs = new int[count];
+        int[] ys = new int[count];
+        for (int i = 0; i < count; i++) {
+            xs[i] = ox + px(coords[2 * i]);
+            ys[i] = oy + px(coords[2 * i + 1]);
+        }
+        g.drawPolyline(xs, ys, count);
+    }
+
+    /** 16×16 线条图标：使用基础 Graphics 直线/矩形/椭圆/弧绘制，按 size 等比缩放。 */
     private static final class LineIcon implements Icon {
         private final IconKind kind;
         private final Color color;
         private final int size;
+        private final double scale;
 
         LineIcon(IconKind kind, Color color, int size) {
             this.kind = kind;
             this.color = color;
             this.size = size;
+            this.scale = size / 16.0;
         }
 
         @Override
@@ -897,170 +665,155 @@ public final class UIStyle {
             return size;
         }
 
-        @Override
-        public void paintIcon(Component c, Graphics g, int x, int y) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.translate(x, y);
-                double scale = size / 16.0;
-                g2.scale(scale, scale);
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                paintShape(g2);
-            } finally {
-                g2.dispose();
-            }
+        private int s(double v) {
+            return px(v * scale);
         }
 
-        private void paintShape(Graphics2D g2) {
-            switch (kind) {
-                case REFRESH, RESET -> {
-                    g2.draw(new Arc2D.Double(3, 3, 10, 10, 40, 285, Arc2D.OPEN));
-                    Path2D.Double arrow = new Path2D.Double();
-                    arrow.moveTo(11.2, 2.2);
-                    arrow.lineTo(13.5, 4.2);
-                    arrow.lineTo(11.1, 5.6);
-                    g2.draw(arrow);
-                }
-                case LOGOUT -> {
-                    g2.draw(new RoundRectangle2D.Double(2.5, 3, 6.5, 10, 2, 2));
-                    g2.draw(new Line2D.Double(7.5, 8, 14, 8));
-                    g2.draw(new Line2D.Double(11.3, 5.3, 14, 8));
-                    g2.draw(new Line2D.Double(11.3, 10.7, 14, 8));
-                }
-                case SEARCH -> {
-                    g2.draw(new Ellipse2D.Double(2.5, 2.5, 8.8, 8.8));
-                    g2.draw(new Line2D.Double(10.2, 10.2, 13.8, 13.8));
-                }
-                case CLEAR -> {
-                    g2.draw(new Line2D.Double(4.2, 4.2, 11.8, 11.8));
-                    g2.draw(new Line2D.Double(11.8, 4.2, 4.2, 11.8));
-                }
-                case PLUS -> {
-                    g2.draw(new Line2D.Double(8, 3, 8, 13));
-                    g2.draw(new Line2D.Double(3, 8, 13, 8));
-                }
-                case EDIT -> {
-                    Path2D.Double pencil = new Path2D.Double();
-                    pencil.moveTo(3.2, 12.8);
-                    pencil.lineTo(4.2, 9.4);
-                    pencil.lineTo(10.8, 2.8);
-                    pencil.lineTo(13.2, 5.2);
-                    pencil.lineTo(6.6, 11.8);
-                    pencil.closePath();
-                    g2.draw(pencil);
-                    g2.draw(new Line2D.Double(9.4, 4.2, 11.8, 6.6));
-                }
-                case TRASH -> {
-                    g2.draw(new Line2D.Double(2.8, 4.5, 13.2, 4.5));
-                    g2.draw(new Line2D.Double(6.2, 4.5, 6.8, 2.7));
-                    g2.draw(new Line2D.Double(9.8, 4.5, 9.2, 2.7));
-                    g2.draw(new Line2D.Double(7, 2.7, 9, 2.7));
-                    Path2D.Double bin = new Path2D.Double();
-                    bin.moveTo(4.2, 4.8);
-                    bin.lineTo(4.9, 13.2);
-                    bin.lineTo(11.1, 13.2);
-                    bin.lineTo(11.8, 4.8);
-                    g2.draw(bin);
-                    g2.draw(new Line2D.Double(6.8, 7, 7.1, 11));
-                    g2.draw(new Line2D.Double(9.2, 7, 8.9, 11));
-                }
-                case VIEW -> {
-                    Path2D.Double outline = new Path2D.Double();
-                    outline.moveTo(1.7, 8);
-                    outline.quadTo(8, 1.8, 14.3, 8);
-                    outline.quadTo(8, 14.2, 1.7, 8);
-                    outline.closePath();
-                    g2.draw(outline);
-                    g2.fill(new Ellipse2D.Double(6.2, 6.2, 3.6, 3.6));
-                }
-                case SEND -> {
-                    Path2D.Double plane = new Path2D.Double();
-                    plane.moveTo(2.2, 7.2);
-                    plane.lineTo(13.8, 2.2);
-                    plane.lineTo(10.6, 13.6);
-                    plane.lineTo(7.4, 8.8);
-                    plane.closePath();
-                    g2.draw(plane);
-                    g2.draw(new Line2D.Double(7.4, 8.8, 13.8, 2.2));
-                }
-                case COMMENT -> {
-                    Path2D.Double bubble = new Path2D.Double();
-                    bubble.moveTo(2.4, 3.2);
-                    bubble.lineTo(13.6, 3.2);
-                    bubble.lineTo(13.6, 10.4);
-                    bubble.lineTo(7.6, 10.4);
-                    bubble.lineTo(4.4, 13.2);
-                    bubble.lineTo(4.8, 10.4);
-                    bubble.lineTo(2.4, 10.4);
-                    bubble.closePath();
-                    g2.draw(bubble);
-                    g2.draw(new Line2D.Double(5, 6, 11, 6));
-                }
-                case COMPARE -> {
-                    g2.draw(new RoundRectangle2D.Double(2.2, 3, 4.2, 10, 1.4, 1.4));
-                    g2.draw(new RoundRectangle2D.Double(9.6, 3, 4.2, 10, 1.4, 1.4));
-                }
-                case PREV -> {
-                    g2.draw(new Line2D.Double(10, 3.5, 5.5, 8));
-                    g2.draw(new Line2D.Double(5.5, 8, 10, 12.5));
-                }
-                case NEXT -> {
-                    g2.draw(new Line2D.Double(6, 3.5, 10.5, 8));
-                    g2.draw(new Line2D.Double(10.5, 8, 6, 12.5));
-                }
-                case LIST -> {
-                    for (int i = 0; i < 3; i++) {
-                        int yy = 4 + i * 4;
-                        g2.draw(new Ellipse2D.Double(2.4, yy - 0.7, 1.4, 1.4));
-                        g2.draw(new Line2D.Double(5.5, yy, 13.2, yy));
+        private void line(Graphics g, double x1, double y1, double x2, double y2) {
+            g.drawLine(s(x1), s(y1), s(x2), s(y2));
+        }
+
+        private void oval(Graphics g, double x, double y, double w, double h) {
+            g.drawOval(s(x), s(y), Math.max(1, s(w)), Math.max(1, s(h)));
+        }
+
+        private void fillOval(Graphics g, double x, double y, double w, double h) {
+            g.fillOval(s(x), s(y), Math.max(1, s(w)), Math.max(1, s(h)));
+        }
+
+        private void rect(Graphics g, double x, double y, double w, double h, double arc) {
+            g.drawRoundRect(s(x), s(y), Math.max(1, s(w)), Math.max(1, s(h)), s(arc), s(arc));
+        }
+
+        private void poly(Graphics g, double... coords) {
+            int count = coords.length / 2;
+            int[] xs = new int[count];
+            int[] ys = new int[count];
+            for (int i = 0; i < count; i++) {
+                xs[i] = s(coords[2 * i]);
+                ys[i] = s(coords[2 * i + 1]);
+            }
+            g.drawPolyline(xs, ys, count);
+        }
+
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            g.setColor(color);
+            paintShape(g, x, y);
+        }
+
+        private void paintShape(Graphics g, int ox, int oy) {
+            // 借助临时平移把 16×16 逻辑坐标映射到图标位置
+            g.translate(ox, oy);
+            try {
+                switch (kind) {
+                    case REFRESH, RESET -> {
+                        g.drawArc(s(3), s(3), s(10), s(10), 40, 285);
+                        poly(g, 11.2, 2.2, 13.5, 4.2, 11.1, 5.6);
+                    }
+                    case LOGOUT -> {
+                        rect(g, 2.5, 3, 6.5, 10, 2);
+                        line(g, 7.5, 8, 14, 8);
+                        line(g, 11.3, 5.3, 14, 8);
+                        line(g, 11.3, 10.7, 14, 8);
+                    }
+                    case SEARCH -> {
+                        oval(g, 2.5, 2.5, 8.8, 8.8);
+                        line(g, 10.2, 10.2, 13.8, 13.8);
+                    }
+                    case CLEAR -> {
+                        line(g, 4.2, 4.2, 11.8, 11.8);
+                        line(g, 11.8, 4.2, 4.2, 11.8);
+                    }
+                    case PLUS -> {
+                        line(g, 8, 3, 8, 13);
+                        line(g, 3, 8, 13, 8);
+                    }
+                    case EDIT -> {
+                        poly(g, 3.2, 12.8, 4.2, 9.4, 10.8, 2.8, 13.2, 5.2, 6.6, 11.8, 3.2, 12.8);
+                        line(g, 9.4, 4.2, 11.8, 6.6);
+                    }
+                    case TRASH -> {
+                        line(g, 2.8, 4.5, 13.2, 4.5);
+                        line(g, 6.2, 4.5, 6.8, 2.7);
+                        line(g, 9.8, 4.5, 9.2, 2.7);
+                        line(g, 7, 2.7, 9, 2.7);
+                        poly(g, 4.2, 4.8, 4.9, 13.2, 11.1, 13.2, 11.8, 4.8);
+                        line(g, 6.8, 7, 7.1, 11);
+                        line(g, 9.2, 7, 8.9, 11);
+                    }
+                    case VIEW -> {
+                        poly(g, 1.7, 8, 4, 4.2, 8, 1.8, 12, 4.2, 14.3, 8,
+                                12, 11.8, 8, 14.2, 4, 11.8, 1.7, 8);
+                        fillOval(g, 6.2, 6.2, 3.6, 3.6);
+                    }
+                    case SEND -> {
+                        poly(g, 2.2, 7.2, 13.8, 2.2, 10.6, 13.6, 7.4, 8.8, 2.2, 7.2);
+                        line(g, 7.4, 8.8, 13.8, 2.2);
+                    }
+                    case COMMENT -> {
+                        poly(g, 2.4, 3.2, 13.6, 3.2, 13.6, 10.4, 7.6, 10.4,
+                                4.4, 13.2, 4.8, 10.4, 2.4, 10.4, 2.4, 3.2);
+                        line(g, 5, 6, 11, 6);
+                    }
+                    case COMPARE -> {
+                        rect(g, 2.2, 3, 4.2, 10, 1.4);
+                        rect(g, 9.6, 3, 4.2, 10, 1.4);
+                    }
+                    case PREV -> {
+                        line(g, 10, 3.5, 5.5, 8);
+                        line(g, 5.5, 8, 10, 12.5);
+                    }
+                    case NEXT -> {
+                        line(g, 6, 3.5, 10.5, 8);
+                        line(g, 10.5, 8, 6, 12.5);
+                    }
+                    case LIST -> {
+                        for (int i = 0; i < 3; i++) {
+                            int yy = 4 + i * 4;
+                            oval(g, 2.4, yy - 0.7, 1.4, 1.4);
+                            line(g, 5.5, yy, 13.2, yy);
+                        }
+                    }
+                    case CHAT -> {
+                        poly(g, 2.4, 3.8, 13.6, 3.8, 13.6, 10.2, 8, 10.2,
+                                5.2, 12.8, 5.4, 10.2, 2.4, 10.2, 2.4, 3.8);
+                    }
+                    case NOTE -> {
+                        rect(g, 3, 2.6, 10, 11, 1.6);
+                        line(g, 5.2, 5.8, 10.8, 5.8);
+                        line(g, 5.2, 8.2, 10.8, 8.2);
+                        line(g, 5.2, 10.6, 9, 10.6);
+                    }
+                    case LOGS -> {
+                        rect(g, 2.6, 2.6, 10.8, 10.8, 1.5);
+                        line(g, 5.2, 5.2, 5.2, 10.8);
+                        line(g, 7.2, 7, 11, 7);
+                        line(g, 7.2, 9.6, 11, 9.6);
+                    }
+                    case FISH -> drawFish(g, 8, 8, 0.75 * scale, color);
+                    case SERVER -> {
+                        rect(g, 2.4, 2.8, 11.2, 4.2, 1.2);
+                        rect(g, 2.4, 9, 11.2, 4.2, 1.2);
+                        oval(g, 4, 4.3, 1.2, 1.2);
+                        oval(g, 4, 10.5, 1.2, 1.2);
+                    }
+                    case LOCK -> {
+                        rect(g, 3.2, 6.8, 9.6, 6.6, 1.6);
+                        g.drawArc(s(5), s(2.8), s(6), s(7.2), 0, 180);
+                    }
+                    case USER -> {
+                        oval(g, 5.4, 2.8, 5.2, 5.2);
+                        g.drawArc(s(2.6), s(8.2), s(10.8), s(8), 0, 180);
                     }
                 }
-                case CHAT -> {
-                    Path2D.Double bubble = new Path2D.Double();
-                    bubble.moveTo(2.4, 3.8);
-                    bubble.lineTo(13.6, 3.8);
-                    bubble.lineTo(13.6, 10.2);
-                    bubble.lineTo(8, 10.2);
-                    bubble.lineTo(5.2, 12.8);
-                    bubble.lineTo(5.4, 10.2);
-                    bubble.lineTo(2.4, 10.2);
-                    bubble.closePath();
-                    g2.draw(bubble);
-                }
-                case NOTE -> {
-                    g2.draw(new RoundRectangle2D.Double(3, 2.6, 10, 11, 1.6, 1.6));
-                    g2.draw(new Line2D.Double(5.2, 5.8, 10.8, 5.8));
-                    g2.draw(new Line2D.Double(5.2, 8.2, 10.8, 8.2));
-                    g2.draw(new Line2D.Double(5.2, 10.6, 9, 10.6));
-                }
-                case LOGS -> {
-                    g2.draw(new RoundRectangle2D.Double(2.6, 2.6, 10.8, 10.8, 1.5, 1.5));
-                    g2.draw(new Line2D.Double(5.2, 5.2, 5.2, 10.8));
-                    g2.draw(new Line2D.Double(7.2, 7, 11, 7));
-                    g2.draw(new Line2D.Double(7.2, 9.6, 11, 9.6));
-                }
-                case FISH -> drawFish(g2, 8, 8, 0.75, color, 1.3f);
-                case SERVER -> {
-                    g2.draw(new RoundRectangle2D.Double(2.4, 2.8, 11.2, 4.2, 1.2, 1.2));
-                    g2.draw(new RoundRectangle2D.Double(2.4, 9, 11.2, 4.2, 1.2, 1.2));
-                    g2.draw(new Ellipse2D.Double(4, 4.3, 1.2, 1.2));
-                    g2.draw(new Ellipse2D.Double(4, 10.5, 1.2, 1.2));
-                }
-                case LOCK -> {
-                    g2.draw(new RoundRectangle2D.Double(3.2, 6.8, 9.6, 6.6, 1.6, 1.6));
-                    g2.draw(new Arc2D.Double(5, 2.8, 6, 7.2, 0, 180, Arc2D.OPEN));
-                }
-                case USER -> {
-                    g2.draw(new Ellipse2D.Double(5.4, 2.8, 5.2, 5.2));
-                    g2.draw(new Arc2D.Double(2.6, 8.2, 10.8, 8, 0, 180, Arc2D.OPEN));
-                }
+            } finally {
+                g.translate(-ox, -oy);
             }
         }
     }
 
-    /** 徽章标签 UI：先填充圆/圆角胶囊背景，再绘制文字。 */
+    /** 徽章标签 UI：先以基础 Graphics 填充圆形/直角矩形背景，再绘制文字。 */
     private static class BadgeLabelUI extends BasicLabelUI {
         private final Color fill;
         private final Color stroke;
@@ -1074,51 +827,36 @@ public final class UIStyle {
 
         @Override
         public void paint(Graphics g, JComponent c) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                int w = c.getWidth();
-                int h = c.getHeight();
-                if (circle) {
-                    int d = Math.min(w, h);
-                    g2.setColor(fill);
-                    g2.fillOval(0, 0, d, d);
-                } else {
-                    int arc = Math.min(h, 18);
-                    g2.setColor(fill);
-                    g2.fillRoundRect(0, 0, w, h, arc, arc);
-                    if (stroke != null) {
-                        g2.setColor(stroke);
-                        g2.drawRoundRect(0, 0, w - 1, h - 1, arc, arc);
-                    }
+            int w = c.getWidth();
+            int h = c.getHeight();
+            if (circle) {
+                int d = Math.min(w, h);
+                g.setColor(fill);
+                g.fillOval(0, 0, d, d);
+            } else {
+                g.setColor(fill);
+                g.fillRect(0, 0, w, h);
+                if (stroke != null) {
+                    g.setColor(stroke);
+                    g.drawRect(0, 0, w - 1, h - 1);
                 }
-            } finally {
-                g2.dispose();
             }
             super.paint(g, c);
         }
     }
 
-    /** 圆角矩形描边，兼容性优于依赖特定 L&F 的 LineBorder。 */
+    /** 直角矩形描边，兼容性优于依赖特定 L&F 的 LineBorder。 */
     static class RoundedBorder implements Border {
         private final Color color;
-        private final int radius;
 
         RoundedBorder(Color color, int radius) {
             this.color = color;
-            this.radius = radius;
         }
 
         @Override
         public void paintBorder(Component c, Graphics g, int x, int y, int width, int height) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(color);
-                g2.drawRoundRect(x, y, width - 1, height - 1, radius, radius);
-            } finally {
-                g2.dispose();
-            }
+            g.setColor(color);
+            g.drawRect(x, y, width - 1, height - 1);
         }
 
         @Override
@@ -1132,28 +870,20 @@ public final class UIStyle {
         }
     }
 
-    /** 输入框焦点描边：普通浅灰，获得焦点时切换为主色。 */
+    /** 输入框焦点描边：普通浅灰，获得焦点时切换为主色（直角）。 */
     private static class FocusBorder implements Border {
         private final Color normal;
         private final Color focused;
-        private final int radius;
 
-        FocusBorder(Color normal, Color focused, int radius) {
+        FocusBorder(Color normal, Color focused) {
             this.normal = normal;
             this.focused = focused;
-            this.radius = radius;
         }
 
         @Override
         public void paintBorder(Component c, Graphics g, int x, int y, int width, int height) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(c.hasFocus() ? focused : normal);
-                g2.drawRoundRect(x, y, width - 1, height - 1, radius, radius);
-            } finally {
-                g2.dispose();
-            }
+            g.setColor(c.hasFocus() ? focused : normal);
+            g.drawRect(x, y, width - 1, height - 1);
         }
 
         @Override
@@ -1167,31 +897,23 @@ public final class UIStyle {
         }
     }
 
-    /** 组合输入容器焦点描边：由内部目标输入框的焦点状态驱动。 */
+    /** 组合输入容器焦点描边：由内部目标输入框的焦点状态驱动（直角）。 */
     private static class FocusTargetBorder implements Border {
         private final JComponent target;
         private final Color normal;
         private final Color focused;
-        private final int radius;
 
-        FocusTargetBorder(JComponent target, Color normal, Color focused, int radius) {
+        FocusTargetBorder(JComponent target, Color normal, Color focused) {
             this.target = target;
             this.normal = normal;
             this.focused = focused;
-            this.radius = radius;
         }
 
         @Override
         public void paintBorder(Component c, Graphics g, int x, int y, int width, int height) {
             boolean active = target != null && target.hasFocus();
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(active ? focused : normal);
-                g2.drawRoundRect(x, y, width - 1, height - 1, radius, radius);
-            } finally {
-                g2.dispose();
-            }
+            g.setColor(active ? focused : normal);
+            g.drawRect(x, y, width - 1, height - 1);
         }
 
         @Override
@@ -1220,22 +942,23 @@ public final class UIStyle {
     }
 
     /**
-     * 按钮交互状态：维护悬停/按下态并计算各态背景与前景色，同时作为 MouseListener 触发重绘。
+     * 按钮交互状态：维护悬停/按下态并计算各态背景与前景色，同时作为 MouseListener 同步按钮配色。
      */
     static class ButtonState extends MouseAdapter {
         private final ButtonKind kind;
-        private final int radius;
         private boolean hover;
         private boolean pressed;
 
         ButtonState(ButtonKind kind) {
             this.kind = kind;
-            this.radius = kind == ButtonKind.TOOLBAR ? PILL_RADIUS
-                    : (kind == ButtonKind.GHOST ? 10 : 9);
         }
 
-        int radius() {
-            return radius;
+        /** 将当前状态对应的背景色/前景色同步到按钮并触发重绘。 */
+        void apply(AbstractButton button) {
+            button.setBackground(background(button));
+            button.setForeground(button.isEnabled()
+                    ? normalForeground() : disabledForeground());
+            button.repaint();
         }
 
         Color normalForeground() {
@@ -1316,60 +1039,26 @@ public final class UIStyle {
         @Override
         public void mouseEntered(MouseEvent event) {
             hover = true;
-            event.getComponent().repaint();
+            apply((AbstractButton) event.getComponent());
         }
 
         @Override
         public void mouseExited(MouseEvent event) {
             hover = false;
             pressed = false;
-            event.getComponent().repaint();
+            apply((AbstractButton) event.getComponent());
         }
 
         @Override
         public void mousePressed(MouseEvent event) {
             pressed = true;
-            event.getComponent().repaint();
+            apply((AbstractButton) event.getComponent());
         }
 
         @Override
         public void mouseReleased(MouseEvent event) {
             pressed = false;
-            event.getComponent().repaint();
-        }
-    }
-
-    /**
-     * 圆角按钮 UI：先填充圆角背景，再调用 BasicButtonUI 绘制文字与图标，
-     * 保证文字始终位于背景之上；前景色按启用/禁用态同步设置。
-     */
-    private static class RoundedButtonUI extends BasicButtonUI {
-        private final ButtonState state;
-
-        RoundedButtonUI(ButtonState state) {
-            this.state = state;
-        }
-
-        @Override
-        public void paint(Graphics g, JComponent c) {
-            AbstractButton button = (AbstractButton) c;
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(state.background(button));
-                g2.fillRoundRect(0, 0, c.getWidth(), c.getHeight(), state.radius(), state.radius());
-                Color outline = state.outline();
-                if (outline != null && button.isEnabled()) {
-                    g2.setColor(outline);
-                    g2.drawRoundRect(0, 0, c.getWidth() - 1, c.getHeight() - 1,
-                            state.radius(), state.radius());
-                }
-            } finally {
-                g2.dispose();
-            }
-            button.setForeground(button.isEnabled()
-                    ? state.normalForeground() : state.disabledForeground());
-            super.paint(g, c);
+            apply((AbstractButton) event.getComponent());
         }
     }
 
@@ -1481,27 +1170,17 @@ public final class UIStyle {
 
         @Override
         protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                Color color = combo.isEnabled()
-                        ? (combo.hasFocus() ? PRIMARY : TEXT_SECONDARY) : DISABLED_TEXT;
-                g2.setColor(color);
-                g2.setStroke(new BasicStroke(1.7f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                int cx = getWidth() / 2;
-                int cy = getHeight() / 2;
-                Path2D.Double chevron = new Path2D.Double();
-                chevron.moveTo(cx - 4, cy - 2);
-                chevron.lineTo(cx, cy + 2);
-                chevron.lineTo(cx + 4, cy - 2);
-                g2.draw(chevron);
-            } finally {
-                g2.dispose();
-            }
+            Color color = combo.isEnabled()
+                    ? (combo.hasFocus() ? PRIMARY : TEXT_SECONDARY) : DISABLED_TEXT;
+            g.setColor(color);
+            int cx = getWidth() / 2;
+            int cy = getHeight() / 2;
+            g.drawLine(cx - 4, cy - 2, cx, cy + 2);
+            g.drawLine(cx, cy + 2, cx + 4, cy - 2);
         }
     }
 
-    /** 组合框 UI：圆角白底、聚焦主色描边与自绘箭头。 */
+    /** 组合框 UI：直角白底、聚焦主色描边与基础 Graphics 箭头。 */
     private static class OceanComboBoxUI extends BasicComboBoxUI {
         @Override
         protected JButton createArrowButton() {
@@ -1513,7 +1192,7 @@ public final class UIStyle {
             return new BasicComboPopup(comboBox) {
                 {
                     setBackground(CARD_BG);
-                    setBorder(new CompoundBorder(new RoundedBorder(BORDER, 10),
+                    setBorder(new CompoundBorder(new LineBorder(BORDER, 1),
                             new EmptyBorder(4, 4, 4, 4)));
                 }
 
@@ -1532,29 +1211,15 @@ public final class UIStyle {
             JComboBox<?> combo = (JComboBox<?>) c;
             int w = c.getWidth();
             int h = c.getHeight();
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                Color background = c.isEnabled() ? CARD_BG : DISABLED_BG;
-                g2.setColor(background);
-                g2.fillRoundRect(0, 0, w, h, 10, 10);
-            } finally {
-                g2.dispose();
-            }
+            Color background = c.isEnabled() ? CARD_BG : DISABLED_BG;
+            g.setColor(background);
+            g.fillRect(0, 0, w, h);
             super.paint(g, c);
             // 边框在内容与渲染器之后绘制，保证四边（尤其下边框）完整闭合，不被底色覆盖
-            Graphics2D borderG = (Graphics2D) g.create();
-            try {
-                borderG.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                borderG.setStroke(new BasicStroke(1f));
-                Color border = combo.isFocusOwner() ? PRIMARY
-                        : (c.isEnabled() ? BORDER : DISABLED_BG);
-                borderG.setColor(border);
-                borderG.draw(new java.awt.geom.RoundRectangle2D.Float(
-                        0.5f, 0.5f, w - 1f, h - 1f, 10f, 10f));
-            } finally {
-                borderG.dispose();
-            }
+            Color border = combo.isFocusOwner() ? PRIMARY
+                    : (c.isEnabled() ? BORDER : DISABLED_BG);
+            g.setColor(border);
+            g.drawRect(0, 0, w - 1, h - 1);
         }
 
         @Override
@@ -1589,7 +1254,7 @@ public final class UIStyle {
         }
     }
 
-    /** 现代细滚动条：无箭头按钮、透明轨道与圆角滑块。 */
+    /** 现代细滚动条：无箭头按钮、透明轨道与直角滑块。 */
     private static class OceanScrollBarUI extends BasicScrollBarUI {
         private static final Color THUMB = color("#C8D6E0");
         private static final Color THUMB_HOVER = color("#A8BDCB");
@@ -1625,20 +1290,14 @@ public final class UIStyle {
             if (r.isEmpty() || !c.isEnabled()) {
                 return;
             }
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                boolean active = isDragging || isThumbRollover();
-                g2.setColor(active ? THUMB_HOVER : THUMB);
-                if (r.width < r.height) {
-                    g2.fillRoundRect(r.x + 2, r.y + 2, Math.max(4, r.width - 4),
-                            Math.max(6, r.height - 4), 8, 8);
-                } else {
-                    g2.fillRoundRect(r.x + 2, r.y + 2, Math.max(6, r.width - 4),
-                            Math.max(4, r.height - 4), 8, 8);
-                }
-            } finally {
-                g2.dispose();
+            boolean active = isDragging || isThumbRollover();
+            g.setColor(active ? THUMB_HOVER : THUMB);
+            if (r.width < r.height) {
+                g.fillRect(r.x + 2, r.y + 2, Math.max(4, r.width - 4),
+                        Math.max(6, r.height - 4));
+            } else {
+                g.fillRect(r.x + 2, r.y + 2, Math.max(6, r.width - 4),
+                        Math.max(4, r.height - 4));
             }
         }
 

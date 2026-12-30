@@ -64,14 +64,6 @@ public class SessionContext {
         return permission != null && permissions.contains(permission);
     }
 
-    public Set<String> getPermissions() {
-        return permissions;
-    }
-
-    public List<String> getPermissionList() {
-        return new ArrayList<>(permissions);
-    }
-
     public String getSessionId() {
         return sessionId;
     }

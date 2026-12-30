@@ -71,7 +71,7 @@ public class ComparePanel extends JPanel {
         actions.setOpaque(false);
         actions.setBorder(BorderFactory.createEmptyBorder(22, 12, 0, 0));
         actions.add(compareButton);
-        GridBagConstraints actionConstraints = new GridBagConstraints();
+        GridBagConstraints actionConstraints = new GridBagConstraints(); // 网格包约束
         actionConstraints.gridx = 2;
         actionConstraints.gridy = 0;
         actionConstraints.weightx = 0;
@@ -110,11 +110,11 @@ public class ComparePanel extends JPanel {
 
         UIStyle.styleTable(table);
         table.setRowHeight(30);
-        table.setAutoCreateRowSorter(false);
+        table.setAutoCreateRowSorter(false); //设置自动创建行排序器
         table.getColumnModel().getColumn(0).setPreferredWidth(110);
         table.getColumnModel().getColumn(1).setPreferredWidth(280);
         table.getColumnModel().getColumn(2).setPreferredWidth(280);
-        table.setDefaultRenderer(Object.class, new DifferenceRenderer());
+        table.setDefaultRenderer(Object.class, new DifferenceRenderer()); //设置默认渲染器
         JScrollPane scroll = new JScrollPane(table);
         UIStyle.styleScrollPane(scroll);
         content.add(scroll, BorderLayout.CENTER);
@@ -166,7 +166,7 @@ public class ComparePanel extends JPanel {
         label.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         box.add(title);
-        box.add(Box.createVerticalStrut(6));
+        box.add(Box.createVerticalStrut(6)); //创建垂直支柱
         box.add(label);
         panel.add(box);
         return panel;
@@ -328,26 +328,6 @@ public class ComparePanel extends JPanel {
                 return;
             }
         }
-    }
-
-    public JComboBox<FishOption> getFirstCombo() {
-        return firstCombo;
-    }
-
-    public JComboBox<FishOption> getSecondCombo() {
-        return secondCombo;
-    }
-
-    public JButton getCompareButton() {
-        return compareButton;
-    }
-
-    public JTable getTable() {
-        return table;
-    }
-
-    public CompareTableModel getTableModel() {
-        return tableModel;
     }
 
     /** 下拉选项：显示 id + 中文名，内部保存 id。 */

@@ -7,6 +7,7 @@ import com.fish.client.util.DialogUtil;
 import com.fish.common.model.Fish;
 
 import javax.swing.*;
+import javax.swing.plaf.basic.BasicButtonUI;
 import java.awt.*;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,9 +17,6 @@ import java.util.function.Supplier;
 
 /**
  * 文件管理菜单：打开、保存、另存为、备份、恢复、导出当前结果、下载全部资料。
- *
- * <p>入口为自绘浅灰圆角胶囊按钮（“文件”文字 + 右侧竖线分隔，无图标），点击弹出分组的
- * {@link JPopupMenu}（纯文字菜单项）；保留原有全部公开接口与文件操作逻辑。</p>
  *
  * <p>所有网络与文件操作在后台线程执行，界面更新统一使用 SwingUtilities.invokeLater；
  * 操作成功后按当前条件重新 QUERY，并按规则维护未保存状态。</p>
@@ -49,13 +47,13 @@ public class FileMenuBar extends JMenuBar {
         }
     }
 
-    /** 菜单与主界面之间的最小交互契约，避免文件操作逻辑散落在 MainFrame 中。 */
+    /** 菜单与主界面之间的最小交互契约，用接口解耦,避免文件操作逻辑散落在 MainFrame 中。 */
     public interface Context {
         SocketClient getSocketClient();
 
         /** 当前表格中的查询结果，用于导出当前结果。 */
         List<Fish> getCurrentResult();
-
+//        弹窗父组件
         Component getDialogParent();
 
         /** 更新界面上的文件状态提示文本。 */
@@ -73,11 +71,12 @@ public class FileMenuBar extends JMenuBar {
     private final JMenuItem restoreItem = new JMenuItem("恢复");
     private final JMenuItem exportCurrentItem = new JMenuItem("导出当前结果");
     private final JMenuItem downloadAllItem = new JMenuItem("下载全部资料");
+//    弹出菜单,是一个悬浮小窗口，用来展示一组选项；也被 JMenu 在展开时用来显示子菜单
     private final JPopupMenu filePopup = new JPopupMenu();
     private final FileMenuButton fileButton = new FileMenuButton();
 
-    private final Supplier<String> sessionIdSupplier;
-    private Predicate<String> permissionPredicate = permission -> true;
+    private final Supplier<String> sessionIdSupplier; //"供给者"接口
+    private Predicate<String> permissionPredicate = permission -> true; //"断言/判断"接口
 
     private FileState fileState = FileState.SAVED;
     private String currentFileName = ClientFileService.DEFAULT_FILE;
@@ -91,9 +90,12 @@ public class FileMenuBar extends JMenuBar {
     public FileMenuBar(Context context, Supplier<String> sessionIdSupplier) {
         this.context = context;
         this.sessionIdSupplier = sessionIdSupplier == null ? () -> "" : sessionIdSupplier;
-        setBorderPainted(false);
-        setOpaque(false);
-        setBorder(new javax.swing.border.EmptyBorder(8, 22, 8, 22));
+        setBorderPainted(true);
+        setOpaque(true);
+        setBackground(UIStyle.HERO_LIGHT);
+        setBorder(new javax.swing.border.CompoundBorder(
+                new javax.swing.border.MatteBorder(0, 0, 1, 0, UIStyle.BORDER), //外层：只画下边 1px 浅灰线
+                new javax.swing.border.EmptyBorder(8, 22, 8, 22))); // 内层：上下 8、左右 22 的内边距
 
         UIStyle.styleMenuItem(openItem);
         UIStyle.styleMenuItem(saveItem);
@@ -125,125 +127,51 @@ public class FileMenuBar extends JMenuBar {
         downloadAllItem.addActionListener(event -> downloadAllData());
     }
 
-    /** 与主界面顶部浅色区域保持一体的菜单栏背景。 */
-    @Override
-    protected void paintComponent(Graphics g) {
-        Graphics2D g2 = (Graphics2D) g.create();
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int w = getWidth();
-            int h = getHeight();
-            g2.setColor(UIStyle.HERO_LIGHT);
-            g2.fillRect(0, 0, w, h);
-            g2.setColor(UIStyle.BORDER);
-            g2.drawLine(0, h - 1, w, h - 1);
-        } finally {
-            g2.dispose();
-        }
-    }
-
-    /** 在胶囊按钮正下方弹出分组的文件操作菜单。 */
+    /** 在按钮正下方弹出分组的文件操作菜单。 */
     private void showFilePopup() {
         updateMenuEnabled();
         filePopup.show(fileButton, 0, fileButton.getHeight());
     }
 
-    /** 供主界面 Ctrl+S 快捷键触发保存（未保存权限或忙碌时忽略）。 */
-    public void triggerSave() {
-        if (busy || !permissionPredicate.test("SAVE")) {
-            return;
-        }
-        saveFile();
-    }
-
     /**
-     * 文件管理胶囊按钮：浅灰圆角背景、三条横线图标（≡）、加粗“文件”文字与右侧竖线分隔。
-     * 通过 Java2D 自绘横线保证跨平台显示，重写 paintComponent 提供悬停/按下反馈。
+     * 文件管理按钮：
+     * 通过 ButtonModel 的悬停/按下状态切换背景色。
      */
     private static class FileMenuButton extends JButton {
-        private boolean hover;
-        private boolean pressed;
-
         FileMenuButton() {
             super("文件");
-            setContentAreaFilled(false);
-            setBorderPainted(false);
-            setFocusPainted(false);
-            setOpaque(false);
+            setUI(new BasicButtonUI());
+            setOpaque(true);
+            setContentAreaFilled(true); //按钮的内容区背景（填充色）
+            setBorderPainted(true);
+            setFocusPainted(false); //不画获得焦点时的虚线焦点框，避免点击后留一圈难看的虚线。
+            setRolloverEnabled(true); //启用悬停（rollover）状态
             setFont(UIStyle.boldFont(UIStyle.FONT_SIZE_BODY));
             setForeground(UIStyle.HERO_START);
-            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)); //鼠标变成手型，提示可点击。
+            setBorder(new javax.swing.border.CompoundBorder(
+                    new javax.swing.border.LineBorder(UIStyle.BORDER, 1),
+                    new javax.swing.border.EmptyBorder(3, 12, 3, 12)));
             Dimension buttonSize = new Dimension(118, 38);
             setPreferredSize(buttonSize);
             // JMenuBar 布局会按按钮最小/最大尺寸重新压缩自定义按钮，必须显式锁定尺寸
             setMinimumSize(buttonSize);
             setMaximumSize(buttonSize);
-            addMouseListener(new java.awt.event.MouseAdapter() {
-                @Override
-                public void mouseEntered(java.awt.event.MouseEvent event) {
-                    hover = true;
-                    repaint();
-                }
-
-                @Override
-                public void mouseExited(java.awt.event.MouseEvent event) {
-                    hover = false;
-                    pressed = false;
-                    repaint();
-                }
-
-                @Override
-                public void mousePressed(java.awt.event.MouseEvent event) {
-                    pressed = true;
-                    repaint();
-                }
-
-                @Override
-                public void mouseReleased(java.awt.event.MouseEvent event) {
-                    pressed = false;
-                    repaint();
-                }
-            });
+            setBackground(UIStyle.CARD_BG);
+            getModel().addChangeListener(event -> updateBackground());
         }
 
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                int w = getWidth();
-                int h = getHeight();
-                Color bg = pressed ? UIStyle.color("#DCEBF3")
-                        : (hover ? UIStyle.color("#F4F9FC") : UIStyle.CARD_BG);
-                g2.setColor(bg);
-                g2.fillRoundRect(0, 4, w - 10, h - 8, UIStyle.PILL_RADIUS, UIStyle.PILL_RADIUS);
-                g2.setColor(UIStyle.BORDER);
-                g2.setStroke(new BasicStroke(1f));
-                g2.drawRoundRect(0, 4, w - 10, h - 8, UIStyle.PILL_RADIUS, UIStyle.PILL_RADIUS);
-
-                // 三条水平横线图标（≡）
-                int iconX = 15;
-                int iconY = h / 2 - 5;
-                g2.setColor(UIStyle.HERO_START);
-                g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                for (int i = 0; i < 3; i++) {
-                    int y = iconY + i * 5;
-                    g2.drawLine(iconX, y, iconX + 14, y);
-                }
-
-                // 加粗“文件”文字（垂直居中）
-                g2.setFont(UIStyle.boldFont(UIStyle.FONT_SIZE_BODY));
-                g2.setColor(UIStyle.HERO_START);
-                FontMetrics fm = g2.getFontMetrics();
-                g2.drawString("文件", iconX + 22,
-                        h / 2 - fm.getHeight() / 2 + fm.getAscent());
-
-                // 右侧竖向分隔线
-                g2.setColor(UIStyle.BORDER);
-                g2.setStroke(new BasicStroke(1f));
-                g2.drawLine(w - 4, 10, w - 4, h - 10);
-            } finally {
-                g2.dispose();
+        /** 根据 ButtonModel 的悬停/按下/启用状态切换直角按钮背景色。 */
+        private void updateBackground() {
+            ButtonModel model = getModel();
+            if (!isEnabled()) {
+                setBackground(UIStyle.DISABLED_BG);
+            } else if (model.isPressed() || model.isArmed()) {
+                setBackground(UIStyle.color("#DCEBF3")); // 按下
+            } else if (model.isRollover()) {
+                setBackground(UIStyle.color("#F4F9FC")); // 悬停
+            } else {
+                setBackground(UIStyle.CARD_BG); // 默认
             }
         }
     }
@@ -281,9 +209,9 @@ public class FileMenuBar extends JMenuBar {
         this.busy = busy;
         updateMenuEnabled();
     }
-
+//    统一刷新 7 个文件菜单项的可用/灰显状态
     private void updateMenuEnabled() {
-        Map<JMenuItem, String> items = new LinkedHashMap<>();
+        Map<JMenuItem, String> items = new LinkedHashMap<>(); //"菜单项 → 所需权限码"的映射表
         items.put(openItem, "OPEN");
         items.put(saveItem, "SAVE");
         items.put(saveAsItem, "SAVE_AS");
@@ -292,7 +220,7 @@ public class FileMenuBar extends JMenuBar {
         items.put(exportCurrentItem, "EXPORT");
         items.put(downloadAllItem, "EXPORT");
         for (Map.Entry<JMenuItem, String> entry : items.entrySet()) {
-            entry.getKey().setEnabled(!busy && permissionPredicate.test(entry.getValue()));
+            entry.getKey().setEnabled(!busy && permissionPredicate.test(entry.getValue())); //key 是菜单项对象，value 是权限字符串;!busy	当前没有文件操作在进行中;setEnabled(...) 直接控制它灰显还是可点
         }
     }
 
@@ -316,7 +244,7 @@ public class FileMenuBar extends JMenuBar {
             return;
         }
         runFileOperation("打开", service -> service.open(fileName), result -> {
-            String opened = result.fileName() == null ? fileName.trim() : result.fileName();
+            String opened = result.fileName() == null ? fileName.trim() : result.fileName(); // fileName.trim()去掉字符串首尾的空白字符
             currentFileName = opened;
             applyState(FileState.SAVED);
         });

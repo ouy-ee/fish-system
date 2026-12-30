@@ -107,7 +107,6 @@ public class FishQueryPanel extends JPanel {
         return panel;
     }
 
-    /** 图标在上、标签在下的小分组，替代传统“标签：输入框”的横向表单行。 */
     private void addFieldGroup(JPanel panel, int x, String labelText,
                                JComponent field, double weight) {
         JPanel group = new JPanel(new BorderLayout(0, 6));
@@ -136,11 +135,6 @@ public class FishQueryPanel extends JPanel {
     /** 设置 sessionId 提供者，由列表面板在增删改请求中携带。 */
     public void setSessionIdSupplier(Supplier<String> sessionIdSupplier) {
         listPanel.setSessionIdSupplier(sessionIdSupplier);
-    }
-
-    /** 按角色权限控制增删改按钮显示状态（不代替服务端权限校验）。 */
-    public void setPermissionPredicate(Predicate<String> permissionPredicate) {
-        listPanel.setPermissionPredicate(permissionPredicate);
     }
 
     /** 打开鱼类详情弹窗的回调（由主界面接通）。 */
@@ -203,7 +197,7 @@ public class FishQueryPanel extends JPanel {
                 sortOrderOption == null ? "ASC" : sortOrderOption.value()
         };
     }
-
+//    执行查询
     private void executeQuery() {
         SocketClient client = requireConnectedClient();
         if (client == null) {
@@ -325,7 +319,7 @@ public class FishQueryPanel extends JPanel {
         TreeSet<String> sorted = new TreeSet<>(CHINESE_ORDER);
         if (allFish != null) {
             for (Fish fish : allFish) {
-                String value = extractor.apply(fish);
+                String value = extractor.apply(fish); //提取器
                 if (value != null && !value.isBlank()) {
                     sorted.add(value.trim());
                 }
@@ -355,58 +349,6 @@ public class FishQueryPanel extends JPanel {
 
     public FishTableModel getTableModel() {
         return listPanel.getTableModel();
-    }
-
-    public JTable getTable() {
-        return listPanel.getTable();
-    }
-
-    public JTextField getKeywordField() {
-        return keywordField;
-    }
-
-    public JComboBox<Option> getFamilyField() {
-        return familyCombo;
-    }
-
-    public JComboBox<Option> getHabitatField() {
-        return habitatCombo;
-    }
-
-    public JComboBox<Option> getSortFieldCombo() {
-        return sortFieldCombo;
-    }
-
-    public JComboBox<Option> getSortOrderCombo() {
-        return sortOrderCombo;
-    }
-
-    public JButton getQueryButton() {
-        return queryButton;
-    }
-
-    public JButton getClearButton() {
-        return clearButton;
-    }
-
-    public JButton getAddButton() {
-        return listPanel.getAddButton();
-    }
-
-    public JButton getUpdateButton() {
-        return listPanel.getUpdateButton();
-    }
-
-    public JButton getDeleteButton() {
-        return listPanel.getDeleteButton();
-    }
-
-    public JLabel getResultCountLabel() {
-        return listPanel.getResultCountLabel();
-    }
-
-    public JLabel getStatusLabel() {
-        return listPanel.getStatusLabel();
     }
 
     /** 下拉框选项：显示中文标签，提交协议规定的字段值。 */

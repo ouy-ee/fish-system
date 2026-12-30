@@ -139,7 +139,7 @@ public class ChatPanel extends JPanel {
     private void sendMessage() {
         String text = inputField.getText().trim();
         if (text.isEmpty()) {
-            DialogUtil.showValidationError(this, "聊天消息不能为空");
+            DialogUtil.showValidationError(this, "聊天消息不能为空"); // 显示验证错误
             return;
         }
         if (text.length() > MAX_MESSAGE_LENGTH) {
@@ -180,7 +180,7 @@ public class ChatPanel extends JPanel {
                     return;
                 }
                 inputField.setText("");
-                // 本地立即回显；服务器广播 CHAT_MESSAGE 带相同 messageId，由 appendMessage 去重
+                // 本地立即回显；服务器广播 CHAT_MESSAGE 带相同 messageId，由 appendMessage（追加消息） 去重
                 appendMessage(ClientChatService.localMessage(
                         messageId, nickname, text, ClientChatService.now()));
             });
@@ -225,27 +225,6 @@ public class ChatPanel extends JPanel {
             displayedKeys.remove(first);
         }
     }
-
-    public JTextArea getMessageArea() {
-        return messageArea;
-    }
-
-    public JTextField getInputField() {
-        return inputField;
-    }
-
-    public JButton getSendButton() {
-        return sendButton;
-    }
-
-    public JLabel getNicknameLabel() {
-        return nicknameLabel;
-    }
-
-    public JLabel getOnlineStatusLabel() {
-        return onlineStatusLabel;
-    }
-
     public boolean isConnected() {
         return connected;
     }

@@ -11,21 +11,6 @@ import com.fish.client.ui.panel.FishListPanel;
  * 所有权限最终都由服务器在执行接口前校验，隐藏按钮不能代替服务端权限判断。</p>
  */
 public final class PermissionViewUtil {
-
-    public static final String PERM_QUERY = "QUERY";
-    public static final String PERM_GET_DETAIL = "GET_DETAIL";
-    public static final String PERM_CHAT = "CHAT";
-    public static final String PERM_ANNOTATION = "ANNOTATION";
-    public static final String PERM_REFRESH = "REFRESH";
-    public static final String PERM_ADD = "ADD";
-    public static final String PERM_UPDATE = "UPDATE";
-    public static final String PERM_DELETE = "DELETE";
-    public static final String PERM_OPEN = "OPEN";
-    public static final String PERM_SAVE = "SAVE";
-    public static final String PERM_SAVE_AS = "SAVE_AS";
-    public static final String PERM_BACKUP = "BACKUP";
-    public static final String PERM_RESTORE = "RESTORE";
-    public static final String PERM_EXPORT = "EXPORT";
     public static final String PERM_VIEW_LOGS = "VIEW_LOGS";
 
     private PermissionViewUtil() {

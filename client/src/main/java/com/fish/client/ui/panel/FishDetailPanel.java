@@ -33,7 +33,7 @@ public class FishDetailPanel extends JPanel {
     private final JButton compareButton = UIStyle.secondaryButton("加入对比");
 
     private Fish currentFish;
-    private Consumer<Fish> onOpenAnnotation;
+    private Consumer<Fish> onOpenAnnotation; //"消费一个 Fish 对象"的函数式接口，用来把当前展示的鱼类交给外部处理
     private Consumer<Fish> onAddToCompare;
 
     public FishDetailPanel() {
@@ -241,29 +241,5 @@ public class FishDetailPanel extends JPanel {
 
     public void setOnAddToCompare(Consumer<Fish> onAddToCompare) {
         this.onAddToCompare = onAddToCompare;
-    }
-
-    public Fish getCurrentFish() {
-        return currentFish;
-    }
-
-    public JLabel getFishTitleLabel() {
-        return fishTitleLabel;
-    }
-
-    public JLabel getImageLabel() {
-        return imageLabel;
-    }
-
-    public JTextArea getDetailArea() {
-        return detailArea;
-    }
-
-    public JButton getAnnotationButton() {
-        return annotationButton;
-    }
-
-    public JButton getCompareButton() {
-        return compareButton;
     }
 }

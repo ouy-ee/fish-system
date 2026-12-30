@@ -26,7 +26,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 客户端网络层：负责 CONNECT 握手、QUERY 查询、ADD / UPDATE / DELETE 增删改、
+ * 客户端网络层：负责 CONNECT、QUERY 查询、ADD / UPDATE / DELETE 增删改、
  * OPEN / SAVE / SAVE_AS / BACKUP / RESTORE / EXPORT 文件操作，以及第五阶段的
  * REFRESH / CHAT / ANNOTATION / GET_DETAIL 协作请求。
  *
@@ -45,7 +45,7 @@ public class SocketClient implements AutoCloseable {
     private static final int CONNECT_TIMEOUT_MS = 10000;
 
     private final Gson gson = new Gson();
-    private final BlockingQueue<String> responseQueue = new LinkedBlockingQueue<>();
+    private final BlockingQueue<String> responseQueue = new LinkedBlockingQueue<>(); //阻塞队列
     private final List<ServerMessageListener> listeners = new CopyOnWriteArrayList<>();
 
     private Socket socket;
